@@ -95,4 +95,18 @@ describe("measureSecondEntry", () => {
     expect(report.trades[0]!.stop).toBe(p1!.price);
     expect(report.trades[0]!.stop).toBe(20);
   });
+
+  it("reuses a precomputed classified result", () => {
+    const bars = abcBull();
+    const classified = classifySecondEntry(bars);
+    const fresh = measureSecondEntry(bars);
+    const reused = measureSecondEntry(bars, { classified });
+    expect(reused).toEqual(fresh);
+  });
+
+  it("throws when classified is invalid", () => {
+    expect(() =>
+      measureSecondEntry(abcBull(), { classified: null as unknown as never }),
+    ).toThrow(/classified/);
+  });
 });

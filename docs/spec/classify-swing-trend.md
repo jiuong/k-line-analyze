@@ -69,9 +69,9 @@ This function does not call `classifyReversalSignal` or `classifyTradingRange`.
 
 1. Throw `TypeError` when `bars` is not an array or `bars.length === 0`.
 2. Call `findSwingLegs(bars, swingSpan)`. When the leg list is empty, return one `unclear` result spanning the window.
-3. **Merge legs into trends** (greedy, left to right; recursive for opposite pullback trends):
+3. **Merge legs into trends** (greedy, left to right; recursive for opposite pullback trends). Results for each leg-start index are **memoized** inside one `mergeLegsIntoTrends` call—overlapping opposite subtrees must not re-parse exponentially on ranging series:
    - Open a trend on the current leg’s direction. One leg alone is a valid trend. Guarded extreme = that leg’s `startPrice` (bull: swing low; bear: swing high). Last impulse extreme = that leg’s `endPrice`.
-   - To extend: parse the **maximal opposite swing trend** starting at the next leg (same merge rules). Compute the opposite structure’s adverse extreme over bars from its first leg start through its last leg end (bull parent → min `low`; bear parent → max `high`).
+   - To extend: parse the **maximal opposite swing trend** starting at the next leg (same merge rules; cache hit when that start was already parsed). Compute the opposite structure’s adverse extreme over bars from its first leg start through its last leg end (bull parent → min `low`; bear parent → max `high`).
    - **Touches or crosses** the guarded extreme (`<=` for bull parent, `>=` for bear parent): not a pullback. Close the current trend at the last included same-direction leg’s end. Resume by opening a new opposite trend on that opposite leg.
    - **Does not cover**, and the next same-direction leg after the opposite structure makes a **strict** new extreme (bull: higher `endPrice`; bear: lower `endPrice`): absorb the opposite structure as a pullback and include the new impulse. Update guarded extreme to the new impulse’s `startPrice` and last impulse extreme to its `endPrice`. Repeat.
    - **Does not cover**, but there is no following same-direction leg, or that leg fails the new extreme: close the current trend at the last included same-direction leg; resume parsing from the opposite structure’s first leg.

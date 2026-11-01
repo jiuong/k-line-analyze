@@ -7,6 +7,7 @@ import {
   type ReviewSidebarItem,
 } from "../src/page/reviewModel.js";
 import { setupTradeRows } from "../src/page/setupTradesTable.js";
+import { yieldForPaint } from "../src/page/yieldForPaint.js";
 import type { AnalysisResult } from "../src/types/analysis.js";
 import type { Bar, TimeFrame } from "../src/types/bars.js";
 import type { SetupReport } from "../src/utils/setupMeasure.js";
@@ -66,6 +67,10 @@ let host: ChartHost | null = null;
 let mounted = false;
 let loadedBars: Bar[] = [];
 let loadedPayload: BarsPayload | null = null;
+/** Drops stale `applyAnalysis` work when the user toggles or reloads mid-run. */
+let analysisEpoch = 0;
+/** Ignores overlapping Load responses when the user changes the window again. */
+let loadEpoch = 0;
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -100,7 +105,7 @@ function appendSidebarItem(parent: HTMLElement, item: ReviewSidebarItem): void {
   }
 
   box.addEventListener("change", () => {
-    applyAnalysis();
+    void applyAnalysis();
   });
 }
 
@@ -117,7 +122,7 @@ function appendEntryCountInput(parent: HTMLElement): void {
   label.append(document.createTextNode("H/L"), input);
   parent.append(label);
   input.addEventListener("change", () => {
-    applyAnalysis();
+    void applyAnalysis();
   });
 }
 
@@ -144,7 +149,7 @@ function appendDisplayToggle(
   label.append(box, document.createTextNode(text));
   parent.append(label);
   box.addEventListener("change", () => {
-    applyAnalysis();
+    void applyAnalysis();
   });
 }
 
@@ -189,6 +194,9 @@ function fillSelect(
 }
 
 async function loadWindow(): Promise<void> {
+  const epoch = ++loadEpoch;
+  // Drop any in-flight analysis so a prior toggle cannot paint onto new bars.
+  analysisEpoch += 1;
   statusEl!.textContent = "Loading…";
   const timeframe = timeframeSelect!.value as TimeFrame;
   const params = new URLSearchParams({
@@ -218,25 +226,31 @@ async function loadWindow(): Promise<void> {
 
   try {
     const response = await fetch(`/api/bars?${params.toString()}`);
+    if (epoch !== loadEpoch) return;
     const body = (await response.json()) as BarsPayload & { error?: string };
+    if (epoch !== loadEpoch) return;
     if (!response.ok) {
       statusEl!.textContent = body.error ?? response.statusText;
       return;
     }
 
     host ??= await hostReady;
+    if (epoch !== loadEpoch) return;
     if (!mounted) {
       host.mount(canvas!, { container: chartHost });
       mounted = true;
     }
 
     loadedPayload = body;
+    // Clear marks before setBars so redraw does not paint stale overlays on the
+    // new window (that combo is what feels like a freeze after Load).
+    host.setResults([]);
+    host.setReports([]);
+    renderSetupTrades([]);
+
     if (!Array.isArray(body.data) || body.data.length === 0) {
       loadedBars = [];
       host.setBars([], timeframe);
-      host.setResults([]);
-      host.setReports([]);
-      renderSetupTrades([]);
       renderOutput(body, [], []);
       statusEl!.textContent = "No bars for this window.";
       return;
@@ -244,9 +258,13 @@ async function loadWindow(): Promise<void> {
 
     loadedBars = body.data;
     host.setBars(body.data, timeframe);
-    applyAnalysis();
-    statusEl!.textContent = "";
+    renderOutput(body, [], []);
+    // Paint bare candles first; then re-run checked analyzers.
+    await yieldForPaint();
+    if (epoch !== loadEpoch) return;
+    await applyAnalysis();
   } catch (err) {
+    if (epoch !== loadEpoch) return;
     statusEl!.textContent = err instanceof Error ? err.message : String(err);
   }
 }
@@ -277,7 +295,8 @@ function enabledIdsByKind(kind: "classify" | "measure"): string[] {
   return [...ids];
 }
 
-function applyAnalysis(): void {
+async function applyAnalysis(): Promise<void> {
+  const epoch = ++analysisEpoch;
   if (!host || !loadedPayload || loadedBars.length === 0) {
     if (loadedPayload) {
       renderSetupTrades([]);
@@ -285,14 +304,30 @@ function applyAnalysis(): void {
     }
     return;
   }
+
+  const classifyIds = enabledIdsByKind("classify");
+  const measureIds = enabledIdsByKind("measure");
+  if (classifyIds.length === 0 && measureIds.length === 0) {
+    host.setResults([]);
+    host.setReports([]);
+    renderSetupTrades([]);
+    renderOutput(loadedPayload, [], []);
+    statusEl!.textContent = "";
+    return;
+  }
+
+  statusEl!.textContent = "Analyzing…";
+  // Let status + bare candles paint before synchronous runReview blocks.
+  await yieldForPaint();
+  if (epoch !== analysisEpoch) return;
+
   const { analysis, reports } = runReview(
     loadedBars,
-    {
-      classifyIds: enabledIdsByKind("classify"),
-      measureIds: enabledIdsByKind("measure"),
-    },
+    { classifyIds, measureIds },
     { entryCount: readEntryCount() },
   );
+  if (epoch !== analysisEpoch) return;
+
   const visible = visibleReviewResults(
     analysis,
     showMinorTrends(),
@@ -302,6 +337,7 @@ function applyAnalysis(): void {
   host.setReports(reports);
   renderSetupTrades(reports);
   renderOutput(loadedPayload, visible, reports);
+  statusEl!.textContent = "";
 }
 
 function listedNames(result: AnalysisResult): string[] {

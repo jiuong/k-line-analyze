@@ -80,15 +80,23 @@ export function classifySwingTrend(
   );
 }
 
+type ParseTrendResult = {
+  trend: MergedSwingTrend;
+  nextIndex: number;
+};
+
 /** Greedy left-to-right merge. Exported for unit tests of the cut rules. */
 export function mergeLegsIntoTrends(
   legs: readonly SwingLeg[],
   bars: readonly Bar[],
 ): MergedSwingTrend[] {
+  // Memo by leg start: overlapping opposite subtrees would otherwise re-parse
+  // exponentially on ranging series (UI stuck on Analyzing…).
+  const cache = new Map<number, ParseTrendResult>();
   const out: MergedSwingTrend[] = [];
   let index = 0;
   while (index < legs.length) {
-    const parsed = parseTrend(legs, bars, index);
+    const parsed = parseTrend(legs, bars, index, cache);
     out.push(parsed.trend);
     index = parsed.nextIndex > index ? parsed.nextIndex : index + 1;
   }
@@ -99,7 +107,11 @@ function parseTrend(
   legs: readonly SwingLeg[],
   bars: readonly Bar[],
   start: number,
-): { trend: MergedSwingTrend; nextIndex: number } {
+  cache: Map<number, ParseTrendResult>,
+): ParseTrendResult {
+  const cached = cache.get(start);
+  if (cached) return cached;
+
   const dir = legs[start]!.direction;
   let end = start;
   let guard = legs[start]!.startPrice;
@@ -107,10 +119,15 @@ function parseTrend(
   const nested: MergedSwingTrend[] = [];
   let cursor = start + 1;
 
+  const finish = (result: ParseTrendResult): ParseTrendResult => {
+    cache.set(start, result);
+    return result;
+  };
+
   while (cursor < legs.length) {
     if (legs[cursor]!.direction === dir) break;
 
-    const opposite = parseTrend(legs, bars, cursor);
+    const opposite = parseTrend(legs, bars, cursor, cache);
     const oppFirst = legs[cursor]!;
     const oppLast = legs[opposite.trend.endLegIndex]!;
     const adverse = adverseExtreme(
@@ -121,26 +138,26 @@ function parseTrend(
     );
 
     if (coversGuard(dir, guard, adverse)) {
-      return {
+      return finish({
         trend: { direction: dir, startLegIndex: start, endLegIndex: end, nested },
         nextIndex: cursor,
-      };
+      });
     }
 
     const afterOpp = opposite.trend.endLegIndex + 1;
     if (afterOpp >= legs.length || legs[afterOpp]!.direction !== dir) {
-      return {
+      return finish({
         trend: { direction: dir, startLegIndex: start, endLegIndex: end, nested },
         nextIndex: cursor,
-      };
+      });
     }
 
     const nextImpulse = legs[afterOpp]!;
     if (!makesNewExtreme(dir, lastExtreme, nextImpulse.endPrice)) {
-      return {
+      return finish({
         trend: { direction: dir, startLegIndex: start, endLegIndex: end, nested },
         nextIndex: cursor,
-      };
+      });
     }
 
     if (opposite.trend.endLegIndex > cursor) {
@@ -154,10 +171,10 @@ function parseTrend(
     cursor = afterOpp + 1;
   }
 
-  return {
+  return finish({
     trend: { direction: dir, startLegIndex: start, endLegIndex: end, nested },
     nextIndex: end + 1,
-  };
+  });
 }
 
 function adverseExtreme(

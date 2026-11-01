@@ -1,5 +1,5 @@
 import type { Bar } from "../types/bars.js";
-import type { AnalyzeResult, Level, LevelName } from "../types/analysis.js";
+import type { AnalysisResult, AnalyzeResult, Level, LevelName } from "../types/analysis.js";
 import {
   measureReport,
   tradeRangeFrom,
@@ -18,18 +18,53 @@ const FUNCTION_ID = "measureSecondEntry";
 
 const TP_NAMES = ["TP1", "TP2", "TP3", "TP4"] as const;
 
+export type MeasureSecondEntryOptions = ClassifySecondEntryOptions & {
+  /**
+   * Precomputed `classifySecondEntry` result.
+   * When set, skips another classify pass.
+   */
+  classified?: AnalysisResult;
+};
+
 /** Measure counted entries from `classifySecondEntry` (win-rate target = TP1). */
 export function measureSecondEntry(
   bars: Bar[],
-  options?: ClassifySecondEntryOptions,
+  options?: MeasureSecondEntryOptions,
 ): SetupReport {
-  const classified = classifySecondEntry(bars, options);
+  const classified = resolveClassified(bars, options);
   const candidates: SetupCandidate[] = [];
   for (const item of classified.results) {
     const candidate = toCandidate(item);
     if (candidate) candidates.push(candidate);
   }
   return measureReport(FUNCTION_ID, bars, candidates);
+}
+
+function resolveClassified(
+  bars: Bar[],
+  options?: MeasureSecondEntryOptions,
+): AnalysisResult {
+  if (options?.classified !== undefined) {
+    if (
+      options === null ||
+      typeof options !== "object" ||
+      Array.isArray(options)
+    ) {
+      throw new TypeError("measureSecondEntry: options must be an object");
+    }
+    const classified = options.classified;
+    if (
+      classified === null ||
+      typeof classified !== "object" ||
+      !Array.isArray(classified.results)
+    ) {
+      throw new TypeError(
+        "measureSecondEntry: classified must be an AnalysisResult",
+      );
+    }
+    return classified;
+  }
+  return classifySecondEntry(bars, options);
 }
 
 function toCandidate(item: AnalyzeResult): SetupCandidate | undefined {

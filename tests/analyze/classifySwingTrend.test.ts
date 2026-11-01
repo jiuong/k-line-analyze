@@ -153,6 +153,25 @@ describe("mergeLegsIntoTrends", () => {
       { direction: "bull", startLegIndex: 2, endLegIndex: 2, nested: [] },
     ]);
   });
+
+  it("finishes ranging series that previously exploded parseTrend without memo", () => {
+    // Alternating sin wave → many opposite legs; unmemoized parseTrend is exponential.
+    const bars: Bar[] = [];
+    for (let i = 0; i < 2000; i += 1) {
+      const mid = 100 + Math.sin(i / 3) * 20;
+      bars.push(bar(i, mid, mid + 2, mid - 2, mid + 0.5));
+    }
+    const legs = findSwingLegs(bars, 2);
+    expect(legs.length).toBeGreaterThan(80);
+
+    const started = Date.now();
+    const merged = mergeLegsIntoTrends(legs, bars);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(merged.length).toBeGreaterThan(0);
+
+    const again = mergeLegsIntoTrends(legs, bars);
+    expect(again).toEqual(merged);
+  });
 });
 
 describe("classifySwingTrend", () => {

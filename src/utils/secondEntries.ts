@@ -64,9 +64,11 @@ export function countedEntryShort(name: string): string | undefined {
 /**
  * Pullback-window entries from major trends + swing legs.
  * Each with-trend impulse opens a pullback window until the next with-trend
- * leg that makes a strict new extreme; adverse→with-trend hinges inside
+ * leg that makes a strict new extreme (closed), or — for the last unfinished
+ * impulse — an open window at series end. Adverse→with-trend hinges inside
  * that window are counted in order. Only hinge number `entryCount`
- * (default 2) is returned.
+ * (default 2) is returned. Entry/Stop/Fib targets use bars through the
+ * break bar only; callers measure outcomes on later bars separately.
  *
  * Legs use `entrySwingSpan` (default 1); `majors` come from the caller
  * (typically `classifySwingTrend` at span 2).
@@ -95,7 +97,7 @@ export function findSecondEntriesFrom(
   const hits: SecondEntryHit[] = [];
 
   for (const bull of [true, false] as const) {
-    for (const window of pullbackWindows(legs, bull)) {
+    for (const window of pullbackWindows(legs, bull, entryCount)) {
       const hinges = withTrendHinges(window.legs, bull);
       const counted: Array<{
         priorIndex: number;
@@ -239,14 +241,23 @@ function priorWithTrendLeg(
 }
 
 /**
- * After each with-trend impulse, collect following legs until (and including)
- * the next with-trend leg that prints a strict new extreme.
- * An impulse with no later new extreme is skipped (not emitted); scanning
- * continues at the next leg so an early deep swing cannot starve later windows.
+ * After each with-trend impulse, collect following legs (including with-trend
+ * hinges that do not yet make a new extreme — those stay in the same pullback):
+ * - With-trend + strict new extreme → close window (incl. that resume leg);
+ *   resume scanning with that leg as the next impulse. A closed window with at
+ *   least `entryCount` hinges drops any earlier open candidate (starve-safe).
+ * - No newer extreme through the end → remember as a candidate open window and
+ *   continue at the next leg. Only the last unfinished candidate is emitted so
+ *   an active right-edge pullback can fire without a later new extreme.
  */
-function pullbackWindows(legs: readonly SwingLeg[], bull: boolean): PullbackWindow[] {
+function pullbackWindows(
+  legs: readonly SwingLeg[],
+  bull: boolean,
+  entryCount: number,
+): PullbackWindow[] {
   const withDir: SwingLeg["direction"] = bull ? "bull" : "bear";
   const windows: PullbackWindow[] = [];
+  let pendingOpen: PullbackWindow | undefined;
   let index = 0;
   while (index < legs.length) {
     const leg = legs[index]!;
@@ -268,6 +279,9 @@ function pullbackWindows(legs: readonly SwingLeg[], bull: boolean): PullbackWind
           : next.endPrice < impulse.endPrice;
         if (newer) {
           windows.push({ impulse, legs: collected });
+          if (withTrendHinges(collected, bull).length >= entryCount) {
+            pendingOpen = undefined;
+          }
           // Resume from this leg as the next impulse (do not advance past it).
           index = cursor;
           closed = true;
@@ -277,8 +291,14 @@ function pullbackWindows(legs: readonly SwingLeg[], bull: boolean): PullbackWind
       cursor += 1;
     }
     if (closed) continue;
-    // No newer extreme — skip this impulse only; do not consume the tail.
+    // Unfinished pullback: keep only the latest candidate (starve-safe).
+    if (collected.length > 0) {
+      pendingOpen = { impulse, legs: collected };
+    }
     index = impulseIndex + 1;
+  }
+  if (pendingOpen) {
+    windows.push(pendingOpen);
   }
   return windows;
 }

@@ -30,6 +30,11 @@ export type ClassifySecondEntryOptions = {
    * Does not change `entrySwingSpan` default.
    */
   swingSpan?: number;
+  /**
+   * Precomputed majors from `classifySwingTrend`.
+   * When set, skips another swing-trend pass (`majorSwingSpan` / `swingSpan` unused).
+   */
+  swingTrend?: AnalysisResult;
 };
 
 /**
@@ -48,12 +53,8 @@ export function classifySecondEntry(
   }
   const tickSize = resolveTick(options);
   const entryCount = resolveEntryCount(options);
-  const majorSwingSpan = resolveMajorSwingSpan(options);
   const entrySwingSpan = resolveEntrySwingSpan(options);
-  const swing = classifySwingTrend(bars, {
-    swingSpan: majorSwingSpan,
-    attachEntryMarks: false,
-  });
+  const swing = resolveSwingTrend(bars, options);
   const hits = findSecondEntriesFrom(bars, swing.results, undefined, {
     tickSize,
     entryCount,
@@ -149,6 +150,30 @@ function resolveMajorSwingSpan(options?: ClassifySecondEntryOptions): number {
     );
   }
   return raw;
+}
+
+function resolveSwingTrend(
+  bars: Bar[],
+  options?: ClassifySecondEntryOptions,
+): AnalysisResult {
+  if (options?.swingTrend !== undefined) {
+    assertOptions(options);
+    const swing = options.swingTrend;
+    if (
+      swing === null ||
+      typeof swing !== "object" ||
+      !Array.isArray(swing.results)
+    ) {
+      throw new TypeError(
+        "classifySecondEntry: swingTrend must be an AnalysisResult",
+      );
+    }
+    return swing;
+  }
+  return classifySwingTrend(bars, {
+    swingSpan: resolveMajorSwingSpan(options),
+    attachEntryMarks: false,
+  });
 }
 
 function resolveEntrySwingSpan(options?: ClassifySecondEntryOptions): number {

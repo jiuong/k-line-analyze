@@ -6,7 +6,7 @@ Status: **implemented**. Task: [impl-classify-second-entry](../tasks/impl-classi
 
 在主趋势（`bull_trend` / `bear_trend`）的回调窗内，按摆动腿「逆势 → 顺势」转折累计与主趋势同向的相邻突破；**同一回调窗内只输出第 `entryCount` 次**（默认 2，即 `high2` / `low2`；`1` 为 `high1` / `low1`，`4` 为 `high4` / `low4`）。止盈用回调前顺势冲刺腿的 P1/P2 与触发对 K1 回调侧极值 P3 做斐波那契扩展。
 
-回调窗由摆动腿定义：每条顺势冲刺腿之后，直到下一条创出严格新极值的顺势腿（含该恢复腿）为止。例：多头 W1/W3 空腿、W2 多腿 → W1→W2 为 H1；W3→新多头为 H2。
+回调窗由摆动腿定义：每条顺势冲刺腿之后，直到下一条创出严格新极值的顺势腿（含该恢复腿）为止；若序列结束仍未创新极值，保留**最后一扇未闭开窗**以便右缘入场。例：多头 W1/W3 空腿、W2 多腿 → W1→W2 为 H1；W3→新多头为 H2。Entry / Stop / TP 定位只用至突破 K；是否触及目标由 measure 看入场后 K。
 
 理论基础：[entry-setups.md — Second entry](../theory/entry-setups.md#second-entry)。
 
@@ -36,9 +36,9 @@ function classifySecondEntry(
 ## 算法
 
 1. `classifySwingTrend(bars, { swingSpan: majorSwingSpan, attachEntryMarks: false })` 取主段。
-2. `findSwingLegs(bars, entrySwingSpan)`；对多/空分别按冲刺→回调窗切分；冲刺腿须落在同向 `bull_trend`/`bear_trend` 内。未在后续创出新极值的冲刺不发窗，并跳过该冲刺继续扫描（避免早期深摆动吞掉后续窗）。
+2. `findSwingLegs(bars, entrySwingSpan)`；对多/空分别按冲刺→回调窗切分；冲刺腿须落在同向 `bull_trend`/`bear_trend` 内。顺势且严格新极值 → 闭窗（含恢复腿）并继续；未创新极值的冲刺记下开窗候选并跳过该冲刺继续扫描（避免早期深摆动吞掉后续窗）。仅**最后一扇**未闭开窗会发出。若之后某扇闭窗内铰链数已达 `entryCount`，则丢弃更早的开窗候选。
 3. 窗内每个「逆势腿 → 顺势腿」转折，在顺势腿上取最早同向相邻突破（不受全局 high1–3 封顶限制）。
-4. **P1/Stop 防守回退：** 以窗的细腿冲刺为初值；若冲刺结束后至突破 K 的回调逆向极值已打穿冲刺起点（空：`max(high) > start`；多：`min(low) < start`），则沿更早同向腿起点回退 P1，**P2 仍为原冲刺终点**；重复直至未打穿或无更早同向腿。`Stop = stopBeyond(P1)`，Fib 共用该 P1/P2。
+4. **P1/Stop 防守回退：** 以窗的细腿冲刺为初值；若冲刺结束后至突破 K 的回调逆向极值已打穿冲刺起点（空：`max(high) > start`；多：`min(low) < start`），则沿更早同向腿起点回退 P1，**P2 仍为原冲刺终点**；重复直至未打穿或无更早同向腿。`Stop = stopBeyond(P1)`，Fib 共用该 P1/P2。几何锚点均不超过突破 K。
 5. 同一窗序号为 **`entryCount`**（默认 2）时发单，且须同时满足：
    - **突破 K**（`breakIndex`）仍落在冲刺腿所属同向 major 的 `[start, end]` 内（主趋势已翻向则不发）；
    - **Stop**（`stopBeyond(P1)`，经回退后）在 Entry 反侧（多 `stop < entry`，空相反）。

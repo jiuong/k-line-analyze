@@ -141,6 +141,30 @@ describe("runReview", () => {
     expect(analysis.map((item) => item.functionId)).toEqual(["classifySecondEntry"]);
   });
 
+  it("shares swing and second-entry work when swing, classify, and measure are on", () => {
+    const abc = abcBull();
+    const combined = runReview(abc, {
+      classifyIds: ["classifySwingTrend", "classifySecondEntry"],
+      measureIds: ["measureSecondEntry"],
+    });
+    const swingOnly = runReview(abc, { classifyIds: ["classifySwingTrend"] });
+    const secondOnly = runReview(abc, { classifyIds: ["classifySecondEntry"] });
+    const measureOnly = runReview(abc, { measureIds: ["measureSecondEntry"] });
+
+    expect(combined.analysis.map((item) => item.functionId)).toEqual([
+      "classifySecondEntry",
+      "classifySwingTrend",
+    ]);
+    // Shared swing keeps entry marks when the swing checkbox is on.
+    expect(
+      combined.analysis.find((item) => item.functionId === "classifySwingTrend"),
+    ).toEqual(swingOnly.analysis[0]);
+    expect(
+      combined.analysis.find((item) => item.functionId === "classifySecondEntry"),
+    ).toEqual(secondOnly.analysis[0]);
+    expect(combined.reports[0]).toEqual(measureOnly.reports[0]);
+  });
+
   it("dedupes the same classify id listed twice", () => {
     const { analysis } = runReview(bars, {
       classifyIds: ["classifyTradingRange", "classifyTradingRange"],

@@ -154,6 +154,77 @@ describe("findSecondEntriesFrom", () => {
     expect(hits.some((hit) => hit.bull)).toBe(true);
   });
 
+  it("emits high2 from an open pullback when the series ends without a newer extreme", () => {
+    // Impulse high 70, two pullback hinges, second with-trend end 68 < 70 → open window.
+    const openBars = [
+      bar(0, 50, 55, 48, 52),
+      bar(1, 52, 54, 40, 42),
+      bar(2, 22, 35, 20, 34),
+      bar(3, 34, 55, 33, 54),
+      bar(4, 54, 70, 53, 68),
+      bar(5, 66, 67, 58, 59),
+      bar(6, 59, 60, 50, 51),
+      bar(7, 51, 58, 50.5, 57),
+      bar(8, 57, 62, 56, 61),
+      bar(9, 60, 61, 54, 55),
+      bar(10, 55, 56, 52, 53),
+      bar(11, 54, 68, 53, 67),
+      bar(12, 67, 67.5, 66, 66.5),
+      bar(13, 66.5, 67, 65, 65.5),
+    ];
+    const majors = [major("bull_trend", 0, openBars.length - 1)];
+    const hits = findSecondEntriesFrom(openBars, majors, undefined, {
+      entrySwingSpan: 1,
+    });
+    expect(hits.some((hit) => hit.bull)).toBe(true);
+    const hit = hits.find((item) => item.bull)!;
+    expect(hit.p2Price).toBe(70);
+    expect(hit.entryPrice).toBeLessThanOrEqual(hit.p2Price);
+  });
+
+  it("keeps entry target prices stable after the hit first appears", () => {
+    const bars = abcBull();
+    let first:
+      | {
+          breakIndex: number;
+          entryPrice: number;
+          p1Price: number;
+          p2Price: number;
+          p3Price: number;
+        }
+      | undefined;
+    for (let end = 5; end < bars.length; end += 1) {
+      const prefix = bars.slice(0, end + 1);
+      const hits = findSecondEntriesFrom(
+        prefix,
+        [major("bull_trend", 0, end)],
+        undefined,
+      );
+      const bull = hits.find((hit) => hit.bull);
+      if (!bull) continue;
+      first = {
+        breakIndex: bull.breakIndex,
+        entryPrice: bull.entryPrice,
+        p1Price: bull.p1Price,
+        p2Price: bull.p2Price,
+        p3Price: bull.p3Price,
+      };
+      break;
+    }
+    expect(first).toBeDefined();
+    const final = findSecondEntriesFrom(
+      bars,
+      [major("bull_trend", 0, bars.length - 1)],
+      undefined,
+    ).find((hit) => hit.bull && hit.breakIndex === first!.breakIndex);
+    expect(final).toMatchObject({
+      entryPrice: first!.entryPrice,
+      p1Price: first!.p1Price,
+      p2Price: first!.p2Price,
+      p3Price: first!.p3Price,
+    });
+  });
+
   it("walks P1 back when pullback violates the fine impulse start", () => {
     // Mirror of 10.27 afternoon: fine bear P1=100 violated by PB high 105 →
     // prior bear start 120; P2 stays fine end 80.

@@ -386,7 +386,12 @@ export type ReviewRunOptions = {
   entryCount?: number;
 };
 
-/** Run checked classify and measure functions. Ids are deduped by functionId. */
+/**
+ * Run checked classify and measure functions. Ids are deduped by functionId.
+ * Swing trend is computed at most once when any of swing-trend classify,
+ * second-entry classify, or second-entry measure is enabled; second-entry
+ * classify is computed at most once when classify and/or measure need it.
+ */
 export function runReview(
   bars: readonly Bar[],
   enabled: {
@@ -401,11 +406,34 @@ export function runReview(
   const secondEntryOptions =
     options?.entryCount === undefined ? undefined : { entryCount: options.entryCount };
 
+  const wantSwing = classifyEnabled.has("classifySwingTrend");
+  const wantSecondClassify = classifyEnabled.has("classifySecondEntry");
+  const wantSecondMeasure = measureEnabled.has("measureSecondEntry");
+
+  let swingResult: AnalysisResult | undefined;
+  if (wantSwing || wantSecondClassify || wantSecondMeasure) {
+    swingResult = classifySwingTrend(windowBars, {
+      attachEntryMarks: wantSwing,
+    });
+  }
+
+  let secondEntryResult: AnalysisResult | undefined;
+  if (wantSecondClassify || wantSecondMeasure) {
+    secondEntryResult = classifySecondEntry(windowBars, {
+      ...secondEntryOptions,
+      swingTrend: swingResult,
+    });
+  }
+
   const analysis: AnalysisResult[] = [];
   for (const id of collectTreeIds(REVIEW_TREE, "classify")) {
     if (!classifyEnabled.has(id)) continue;
+    if (id === "classifySwingTrend") {
+      analysis.push(swingResult!);
+      continue;
+    }
     if (id === "classifySecondEntry") {
-      analysis.push(classifySecondEntry(windowBars, secondEntryOptions));
+      analysis.push(secondEntryResult!);
       continue;
     }
     const run = CLASSIFY_RUNNERS[id];
@@ -416,7 +444,12 @@ export function runReview(
   for (const id of collectTreeIds(REVIEW_TREE, "measure")) {
     if (!measureEnabled.has(id)) continue;
     if (id === "measureSecondEntry") {
-      reports.push(measureSecondEntry(windowBars, secondEntryOptions));
+      reports.push(
+        measureSecondEntry(windowBars, {
+          ...secondEntryOptions,
+          classified: secondEntryResult,
+        }),
+      );
       continue;
     }
     const run = MEASURE_RUNNERS[id];

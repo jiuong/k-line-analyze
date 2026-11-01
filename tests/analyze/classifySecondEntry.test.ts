@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classifySecondEntry } from "../../src/analyze/classifySecondEntry.js";
+import { classifySwingTrend } from "../../src/analyze/classifySwingTrend.js";
 import type { Bar } from "../../src/types/bars.js";
 import { toTimeString } from "../../src/utils/time.js";
 
@@ -59,6 +60,17 @@ describe("classifySecondEntry", () => {
     expect(() => classifySecondEntry(bars, { entrySwingSpan: 0 })).toThrow(TypeError);
     expect(() => classifySecondEntry(bars, { entryCount: 0 })).toThrow(/entryCount/);
     expect(() => classifySecondEntry(bars, { entryCount: 1.5 })).toThrow(/entryCount/);
+    expect(() =>
+      classifySecondEntry(bars, { swingTrend: null as unknown as never }),
+    ).toThrow(/swingTrend/);
+  });
+
+  it("reuses a precomputed swingTrend without changing hits", () => {
+    const bars = abcBull();
+    const swing = classifySwingTrend(bars, { attachEntryMarks: false });
+    const fresh = classifySecondEntry(bars);
+    const reused = classifySecondEntry(bars, { swingTrend: swing });
+    expect(reused).toEqual(fresh);
   });
 
   it("returns unclear when there is no second with-trend hinge", () => {
