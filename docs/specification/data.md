@@ -129,6 +129,12 @@ Endpoint coverage only (no session-gap scan):
 
 Helper: [`src/data/barsCoverage.ts`](../../src/data/barsCoverage.ts).
 
+### Returned window
+
+`loadBars` / `loadBarsWithMeta` keep a range query to bar open times `from <= time <= to` (both ends inclusive when set) on a local hit, a successful MT5 pull, and an offline fallback. The written JSON is that clipped series. `count` skips the clip.
+
+MT5 ignores `to` unless `from` is also present, and then returns the default last 100 bars through now. When the caller sets `to` and omits both `from` and `count`, the loader sets `from = to - 100 * timeframeSeconds(timeframe)` before the store key and the HTTP call, then clips to that window. A caller-supplied `from` is left as given. `timeframeSeconds` lives on [`src/types/bars.ts`](../../src/types/bars.ts).
+
 ## Public surface (code map)
 
 | Path | Status |

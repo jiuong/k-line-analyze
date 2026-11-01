@@ -2,10 +2,11 @@ import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { writeBarsFixture } from "../../src/data/barsStore.js";
+import { barsStorePath, writeBarsFixture } from "../../src/data/barsStore.js";
 import { Mt5ApiError } from "../../src/data/fetchBars.js";
 import { loadBars, loadBarsWithMeta } from "../../src/data/loadBars.js";
-import type { FetchBarsParams } from "../../src/types/bars.js";
+import { loadBarsFixtureFile } from "../../src/data/loadBarsFixture.js";
+import { timeframeSeconds, type Bar, type FetchBarsParams } from "../../src/types/bars.js";
 
 const params: FetchBarsParams = {
   symbol: "EURUSD",
@@ -152,4 +153,121 @@ describe("loadBars read-through", () => {
       }),
     ).rejects.toBeInstanceOf(Mt5ApiError);
   });
+
+  it("drops bars outside from/to and writes that window", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    const window: FetchBarsParams = {
+      symbol: "EURUSD",
+      timeframe: "H1",
+      from: 100,
+      to: 250,
+    };
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [bar(50), bar(100), bar(200), bar(300)],
+            meta: { symbol: "EURUSD", timeframe: "H1", count: 4, source: "mt5" },
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const result = await loadBarsWithMeta(window, {
+      storeRoot: root,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    });
+
+    expect(result.data.map((item) => item.time)).toEqual([100, 200]);
+    expect(result.meta.count).toBe(2);
+    const saved = await loadBarsFixtureFile(barsStorePath(window, root));
+    expect(saved.data.map((item) => item.time)).toEqual([100, 200]);
+  });
+
+  it("local hit still drops bars outside the window", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    await writeBarsFixture(
+      params,
+      {
+        data: [bar(50), bar(100), bar(200), bar(400)],
+        meta: { symbol: "EURUSD", timeframe: "H1", count: 4 },
+      },
+      { storeRoot: root },
+    );
+    const fetchImpl = vi.fn();
+
+    const result = await loadBarsWithMeta(params, {
+      storeRoot: root,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    });
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(result.data.map((item) => item.time)).toEqual([100, 200]);
+    expect(result.source).toBe("local");
+  });
+
+  it("does not clip when count is set", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    const counted: FetchBarsParams = {
+      symbol: "EURUSD",
+      timeframe: "H1",
+      from: 100,
+      to: 200,
+      count: 3,
+    };
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [bar(100), bar(200), bar(300)],
+            meta: { symbol: "EURUSD", timeframe: "H1", count: 3, source: "mt5" },
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const result = await loadBarsWithMeta(counted, {
+      storeRoot: root,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    });
+
+    expect(result.data.map((item) => item.time)).toEqual([100, 200, 300]);
+  });
+
+  it("to-only request uses a 100-bar lookback from", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    const to = 1_000_000;
+    const from = to - 100 * timeframeSeconds("H1");
+    const fetchImpl = vi.fn(async (url: string | URL) => {
+      const href = String(url);
+      expect(href).toContain(`from=${from}`);
+      expect(href).toContain(`to=${to}`);
+      expect(href).not.toContain("count=");
+      return new Response(
+        JSON.stringify({
+          data: [bar(from), bar(to), bar(to + timeframeSeconds("H1"))],
+          meta: { symbol: "EURUSD", timeframe: "H1", count: 3, source: "mt5" },
+        }),
+        { status: 200 },
+      );
+    });
+
+    const result = await loadBarsWithMeta(
+      { symbol: "EURUSD", timeframe: "H1", to },
+      {
+        storeRoot: root,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        baseUrl: "http://127.0.0.1:8000/api/v1",
+      },
+    );
+
+    expect(result.data.map((item) => item.time)).toEqual([from, to]);
+  });
 });
+
+function bar(time: number): Bar {
+  return { time, open: 1, high: 1, low: 1, close: 1 };
+}

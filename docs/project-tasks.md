@@ -26,6 +26,7 @@ Architecture: [`architecture/data.md`](architecture/data.md), [`architecture/ana
 | persist-store-schema | Local JSON store layout + write API | done | `src/data/barsStore.ts`; CLI uses `writeBarsFixture`; root `testdata/bars/` |
 | persist-coverage | Query-window coverage check | done | `src/data/barsCoverage.ts` — v1 endpoint coverage (`barsCoverQuery`) |
 | persist-read-through | Read-through + offline load | done | `src/data/loadBars.ts` — local hit / refresh / write-back / offline; mock tests |
+| clip-query-window | Clip loaded bars to From/To | done | To-only was the latest 100 bars through now, so the chart did not move. `rangeQueryForLoad` adds `from = to - 100 * timeframeSeconds`; `clipBarsToQuery` drops opens outside the window. Count mode unchanged. Linear unavailable |
 | persist-local-bars | *(umbrella)* Product persist + read-through / offline | superseded | Split into `persist-store-schema`, `persist-coverage`, `persist-read-through`. Engine = JSON files |
 
 Order: `persist-store-schema` → `persist-coverage` → `persist-read-through`.
@@ -222,6 +223,10 @@ Specs: [`specification/chart.md`](specification/chart.md), [`architecture/chart.
 | page-trading-catalog | Symbol and timeframe lists from `trading.json` | done | [JIU-315](https://linear.app/jiuong/issue/JIU-315/fr-3-page-trading-catalog-symbols-and-timeframes-from-tradingjson). `GET /api/catalog`; first entries selected |
 | page-chart-pointer | Library pointer interaction on the review host | done | [JIU-316](https://linear.app/jiuong/issue/JIU-316/fr-3-page-chart-pointer-attach-library-pointer-interaction). `attachPointerInteraction` from `createChartHost` |
 | page-analysis-opt-in | Sidebar toggles analysis marks | done | [JIU-314](https://linear.app/jiuong/issue/JIU-314/fr-3-page-analysis-opt-in-sidebar-toggles-analysis-marks). `runReview(bars, enabledIds)`; default off |
+| page-analysis-yield-reuse | Yield UI before sync review; reuse swing/SE | done | Checkbox path: `Analyzing…` + double-rAF epoch; `runReview` shares one `classifySwingTrend` / `classifySecondEntry` for overlapping Second entry + Swing trend checks |
+| page-reload-clear-overlays | Load clears marks before setBars + re-analyze | done | Checked analysis + new From/To: clear overlays, paint candles, then `applyAnalysis`; `loadEpoch` drops stale fetches |
+| analyze-parseTrend-memo | Memoize `parseTrend` in swing merge | done | Ranging ~2k bars no longer exponential; fixes Analyzing… hang after expanding the window then enabling SE / swing / trading-range |
+| se-causal-targets | SE targets causal; outcomes post-entry | done | Last open pullback window can fire without later HH/LL; Entry/Stop/TP ≤ break bar; `measureSecondEntry` still resolves win/loss after entry |
 | chart-trend-with-pullbacks-sidebar | Sidebar checkbox for trend with pullbacks | done | [JIU-317](https://linear.app/jiuong/issue/JIU-317/fr-3-chart-trend-with-pullbacks-sidebar). `REVIEW_ANALYZERS` entry **Trend with pullbacks**. Inner pullbacks draw a `#d2a8ff` band plus `PullbackStart` / `PullbackExtreme` dots |
 | chart-body-gap-sidebar | Sidebar checkbox for body gaps | done | `REVIEW_ANALYZERS` entry **Body gap**. `GapNear` / `GapFar` are `#d2a8ff` horizontal lines over the gap span. No vertical band and no dots |
 | chart-trendline-break-sidebar | Sidebar checkbox for trendline breaks | done | [JIU-318](https://linear.app/jiuong/issue/JIU-318/fr-3-chart-trendline-break-sidebar). Was a flat `REVIEW_ANALYZERS` entry; now nested under the measure tree when Trendline break is checked. The broken rail is drawn through the break bar. `bull_line_break` is `#f85149`, `bear_line_break` is `#3fb950`. Only `BreakBar` is a dot |

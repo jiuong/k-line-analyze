@@ -90,14 +90,14 @@ Endpoint and parameter detail: [specification § MT5 service calls](../specifica
 
 | Building block | Path | Responsibility |
 |----------------|------|----------------|
-| Bar types | [`src/types/bars.ts`](../../src/types/bars.ts) | `Bar`, `TimeFrame`, `FetchBarsParams`, `BarsMeta`, `BarsFixtureFile` |
+| Bar types | [`src/types/bars.ts`](../../src/types/bars.ts) | `Bar`, `TimeFrame`, `FetchBarsParams`, `BarsMeta`, `BarsFixtureFile`, `timeframeSeconds` |
 | MT5 client | [`src/data/fetchBars.ts`](../../src/data/fetchBars.ts) | HTTP GET, errors, `barsFixtureFileName` |
 | Fixture readers | [`src/data/loadBarsFixture.ts`](../../src/data/loadBarsFixture.ts) | Load `Bar[]` or full fixture from disk |
 | Bar guards | [`src/data/barGuards.ts`](../../src/data/barGuards.ts) | Shared `isBar` |
 | Local store write | [`src/data/barsStore.ts`](../../src/data/barsStore.ts) | `barsStorePath`, `writeBarsFixture` |
 | Pull CLI | [`scripts/pull-bars.ts`](../../scripts/pull-bars.ts) | Fetch + `writeBarsFixture` |
 | Coverage | [`src/data/barsCoverage.ts`](../../src/data/barsCoverage.ts) | `barsCoverQuery` (endpoint rules) |
-| Read-through | [`src/data/loadBars.ts`](../../src/data/loadBars.ts) | `loadBars` / `loadBarsWithMeta` |
+| Read-through | [`src/data/loadBars.ts`](../../src/data/loadBars.ts) | `loadBars` / `loadBarsWithMeta`; clips the range window; `to` without `from` gets a 100-bar lookback `from` |
 
 ```mermaid
 flowchart TB
@@ -183,18 +183,18 @@ sequenceDiagram
   participant M as MT5_API
   C->>S: query window
   alt local covers window and not refresh
-    S-->>C: bars from disk
+    S-->>C: bars clipped to from/to
   else miss or refresh
     S->>F: fetch
     F->>M: GET bars
     alt MT5 OK
       M-->>F: bars
       F-->>S: bars
-      S->>S: write_back
-      S-->>C: bars
+      S->>S: write clipped window
+      S-->>C: bars clipped to from/to
     else MT5 down
       alt local covers window
-        S-->>C: bars from disk
+        S-->>C: bars clipped to from/to
       else no coverage
         S-->>C: error
       end

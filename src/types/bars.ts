@@ -35,6 +35,39 @@ export function isTimeFrame(value: string): value is TimeFrame {
   return (TIME_FRAMES as readonly string[]).includes(value);
 }
 
+const MINUTE_SECONDS = 60;
+const HOUR_SECONDS = 60 * MINUTE_SECONDS;
+const DAY_SECONDS = 24 * HOUR_SECONDS;
+
+/** Bar open-to-open length. `MN1` is 30 days, matching the chart time helper. */
+const TIMEFRAME_SECONDS: Record<TimeFrame, number> = {
+  M1: MINUTE_SECONDS,
+  M2: 2 * MINUTE_SECONDS,
+  M3: 3 * MINUTE_SECONDS,
+  M4: 4 * MINUTE_SECONDS,
+  M5: 5 * MINUTE_SECONDS,
+  M6: 6 * MINUTE_SECONDS,
+  M10: 10 * MINUTE_SECONDS,
+  M12: 12 * MINUTE_SECONDS,
+  M15: 15 * MINUTE_SECONDS,
+  M20: 20 * MINUTE_SECONDS,
+  M30: 30 * MINUTE_SECONDS,
+  H1: HOUR_SECONDS,
+  H2: 2 * HOUR_SECONDS,
+  H3: 3 * HOUR_SECONDS,
+  H4: 4 * HOUR_SECONDS,
+  H6: 6 * HOUR_SECONDS,
+  H8: 8 * HOUR_SECONDS,
+  H12: 12 * HOUR_SECONDS,
+  D1: DAY_SECONDS,
+  W1: 7 * DAY_SECONDS,
+  MN1: 30 * DAY_SECONDS,
+};
+
+export function timeframeSeconds(timeframe: TimeFrame): number {
+  return TIMEFRAME_SECONDS[timeframe];
+}
+
 export type Bar = {
   time: UnixSeconds;
   open: number;
