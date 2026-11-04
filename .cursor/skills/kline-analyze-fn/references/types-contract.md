@@ -118,8 +118,8 @@ Machine-readable primary classification. Prefer stable professional terms.
 | `bear_reversal` | Bear pivot, or a large bearish engulf, or a lower low after a smaller engulf (`classifyReversalSignal`) |
 | `no_reversal` | Enough bars to scan, no reversal confirmed |
 | `broad_trading_range` | Horizontal Brooks range from swing legs: two tests of each boundary, boundary drift under 0.2 of the height, similar up and down legs, and not inside an extended swing trend (`classifyTradingRange`) |
-| `tight_trading_range` | Short overlapping range with two separated tests of each edge and two opposite legs. Height is at most 2.5× its median bar height, unless a later close is still inside the shelf. A poke of at least 1.5× the edge height ends the run (`classifyTradingRange`) |
-| `barbwire` | Tight range of tailed bars with at least one doji, and two separated tests of each edge (`classifyTradingRange`) |
+| `tight_trading_range` | Overlapping range of at least 4 bars with two separated tests of each edge and two opposite legs. Height is at most 2.5× its median bar height, unless a later close is still inside the shelf. A poke of at least 1.5× the edge height ends the run (`classifyTradingRange`) |
+| `barbwire` | Tight range of at least 4 tailed bars with at least one doji, and two separated tests of each edge (`classifyTradingRange`) |
 | `breakout_mode` | Tight range of at least 20 bars, with two separated tests of each edge, and either barbwire or two opposite legs (`classifyTradingRange`) |
 | `consolidation_pullback` | Range clipped to the gap between two same-direction major trends (`classifyPullback`) |
 | `bar_pullback` | One adverse-body leg inside a major trend (`classifyPullback`) |

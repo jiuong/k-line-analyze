@@ -105,6 +105,7 @@ No FR-2 Linear parent — tracked here.
 | tight-range-redefine | Redefine tight edges, structure, and breaks | done | Each edge is the first level, from the extreme inward, touched by two non-adjacent bars. The segment needs two opposite legs or barbwire. A poke of at least 1.5× the edge height ends the range before that bar. A smaller poke that returns within two bars stays, and the edge does not move to the wick. Overlap is handled by `range-keep-outer` |
 | range-keep-outer | Keep the outer range when one contains another | done | Any shared bar, including full containment, keeps the larger high−low span and drops the other segment. Same edges are not merged |
 | broad-from-swing-legs | Broad range is a swing-leg oscillation | done | `classifyTradingRange` broad segments come from `readSwingLegs`. Legs inside an extended `mergeLegsIntoTrends` result are excluded. Span is the first leg start through the last leg end. Tight labels unchanged |
+| tight-min-four-span-one | Tight runs start at 4 bars; span 1 uses the same broad rules | done | `tightMinBars` default is 4. Three overlapping bars stay `unclear`. `swingSpan` 1 still needs two tests of each side and drops legs that make a new extreme. Linear unavailable |
 
 ### classifyPullback
 

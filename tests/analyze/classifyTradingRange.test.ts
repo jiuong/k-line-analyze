@@ -55,6 +55,14 @@ function shelfRows(): Array<[number, number]> {
   ];
 }
 
+function edged(index: number): Bar {
+  return bar(index, 8.4, 10, 8, 8.6);
+}
+
+function inside(index: number): Bar {
+  return bar(index, 9, 9.3, 8.7, 9.1);
+}
+
 function fromRanges(rows: Array<[number, number]>, bullish = true): Bar[] {
   return rows.map(([low, high], index) => {
     const open = bullish ? low + 0.2 : high - 0.2;
@@ -176,6 +184,43 @@ describe("classifyTradingRange", () => {
       price: 10,
       time: timeAt(0),
     });
+  });
+
+  it("does not mark three overlapping bars as a tight range", () => {
+    const bars = [edged(0), inside(1), edged(2)];
+    const result = classifyTradingRange(bars);
+    expect(result.results.map((item) => item.name)).toEqual(["unclear"]);
+  });
+
+  it("marks four tailed bars with a separated edge as barbwire", () => {
+    const bars = [edged(0), inside(1), edged(2), inside(3)];
+    const result = classifyTradingRange(bars);
+    expect(result.results.map((item) => item.name)).toEqual(["barbwire"]);
+    expect(result.results[0]?.range).toEqual({ start: timeAt(0), end: timeAt(3) });
+  });
+
+  it("marks a span-1 oscillation that does not make a new extreme", () => {
+    const bars = Array.from({ length: 12 }, (_, index) =>
+      index % 2 === 0
+        ? bar(index, 10.2, 12, 10, 11.8)
+        : bar(index, 6.2, 8, 6, 7.8),
+    );
+    const fine = classifyTradingRange(bars, { swingSpan: 1 });
+    expect(fine.results.map((item) => item.name)).toEqual(["broad_trading_range"]);
+    expect(fine.results[0]?.range).toEqual({ start: timeAt(1), end: timeAt(10) });
+    const coarse = classifyTradingRange(bars, { swingSpan: 2 });
+    expect(coarse.results.map((item) => item.name)).toEqual(["unclear"]);
+  });
+
+  it("does not mark a span-1 series that keeps making new extremes", () => {
+    const bars = Array.from({ length: 12 }, (_, index) => {
+      const lift = index * 0.3;
+      return index % 2 === 0
+        ? bar(index, 10.2 + lift, 12 + lift, 10 + lift, 11.8 + lift)
+        : bar(index, 6.2 + lift, 8 + lift, 6 + lift, 7.8 + lift);
+    });
+    const result = classifyTradingRange(bars, { swingSpan: 1 });
+    expect(result.results.some((item) => item.name === "broad_trading_range")).toBe(false);
   });
 
   it("drops a segment that has only one trend direction", () => {

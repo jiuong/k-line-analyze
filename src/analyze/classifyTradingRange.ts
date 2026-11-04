@@ -73,7 +73,7 @@ const DEFAULTS: ResolvedOptions = {
   tightHeightMult: 2.5,
   tightOverlapRatio: 0.7,
   pairOverlapRatio: 0.5,
-  tightMinBars: 3,
+  tightMinBars: 4,
   barbwireTailRatio: 0.5,
   dojiBodyRatio: 0.25,
   barbwireMinBars: 3,

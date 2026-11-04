@@ -6,7 +6,7 @@ Authoritative function spec.
 
 Scan a caller-supplied `Bar[]` for Al Brooks trading-range segments. One window may contain several segments. A horizontal range with two tests of each boundary is a `broad_trading_range`. Overlapping, low-height stretches are `tight_trading_range`, `barbwire`, or `breakout_mode`.
 
-`classifySwingTrend` already uses `trading_range` for a different rule (at least 3 bars and a high–low span of at most 1.5× the average bar height, and not a single-leg trend). This function does not emit that label. A broad segment is a run of consecutive swing legs with two tests of each side. Legs that sit inside one extended swing trend are not a broad range. The segment starts on the first leg and ends on the last leg. A tight segment stays only when it has two separated tests of each edge and either two opposite legs or barbwire.
+`classifySwingTrend` already uses `trading_range` for a different rule (at least 3 bars and a high–low span of at most 1.5× the average bar height, and not a single-leg trend). This function does not emit that label. A broad segment is a run of consecutive swing legs with two tests of each side. Legs that sit inside one extended swing trend are not a broad range. The segment starts on the first leg and ends on the last leg. A tight segment is at least 4 bars and stays only when it has two separated tests of each edge and either two opposite legs or barbwire.
 
 ## Identity
 
@@ -36,7 +36,7 @@ function classifyTradingRange(
 
 | Option | Default | Role |
 |--------|---------|------|
-| `swingSpan` | `2` | Forwarded to `readSwingLegs`. This function does not scan pivots itself |
+| `swingSpan` | `2` | Forwarded to `readSwingLegs`. `1` uses the same broad rules on denser pivots. This function does not scan pivots itself |
 | `minBroadBars` | `8` | Minimum bars in a broad segment, endpoints included |
 | `maxBoundaryDriftRatio` | `0.2` | Strict upper bound on boundary drift / height |
 | `legRatioMax` | `2` | Max / min of the median up leg and median down leg |
@@ -44,10 +44,10 @@ function classifyTradingRange(
 | `tightHeightMult` | `2.5` | Tight segment height ≤ this × its median bar height |
 | `tightOverlapRatio` | `0.7` | Fraction of adjacent pairs that overlap enough |
 | `pairOverlapRatio` | `0.5` | Overlap length / shorter bar height for one pair |
-| `tightMinBars` | `3` | Minimum tight / barbwire / breakout-mode length |
+| `tightMinBars` | `4` | Minimum tight / barbwire / breakout-mode length |
 | `barbwireTailRatio` | `0.5` | (upper wick + lower wick) / bar height |
 | `dojiBodyRatio` | `0.25` | Passed to `isDoji`. Same default as `DOJI_BODY_RATIO` |
-| `barbwireMinBars` | `3` | Minimum length for `barbwire` |
+| `barbwireMinBars` | `3` | Minimum length for the barbwire label. A run shorter than `tightMinBars` is never emitted, so barbwire is still at least 4 bars |
 | `breakoutModeMinBars` | `20` | Tight segment at least this long is `breakout_mode` |
 
 ## Dependencies
@@ -68,7 +68,7 @@ No `fetchBars`. No `classifyReversalSignal`.
 ## Algorithm
 
 1. Throw `TypeError` when `bars` is not an array or `bars.length === 0`. Resolve options, then throw `TypeError` when an override is not a finite number in range (`swingSpan` and the bar-count options are integers ≥ 1; ratios are finite and > 0; `legRatioMax` ≥ 1).
-2. Call `readSwingLegs(bars, swingSpan)`. A bull leg runs from a swing low to the next swing high. A bear leg runs from a swing high to the next swing low. Same-direction legs stay separate. A high and a low on the same bar are not a leg. This function does not call `findSwings`.
+2. Call `readSwingLegs(bars, swingSpan)`. A bull leg runs from a swing low to the next swing high. A bear leg runs from a swing high to the next swing low. Same-direction legs stay separate. A high and a low on the same bar are not a leg. This function does not call `findSwings`. `swingSpan` `1` and `2` use the same broad rules. At span `1`, a high is strictly above the one bar on its left and at or above the one bar on its right. A low is strictly below the left bar and at or below the right bar. The first bar and the last bar are never pivots. One bar may be both a high and a low; those two pivots do not form a leg, but the bar can still end the previous leg and start the next. Consecutive same-kind pivots keep the more extreme price, and a tie keeps the earlier bar. Span `1` produces shorter legs, so a pullback followed by a new extreme blocks that whole run from a broad segment. Legs that alternate without a new extreme stay free.
 3. **Extended trends.** Call `mergeLegsIntoTrends` on the full leg list. A trend with `endLegIndex > startLegIndex` absorbed a later impulse by making a new extreme. Every leg index in that span is blocked, including pullback legs the span covers. A single-leg trend (`endLegIndex === startLegIndex`) stays free. A blocked leg cannot belong to a broad segment. Adjacent free legs form one run; a blocked leg splits the run.
 4. **Broad segments.** Inside each free run, walk from the left. Take the shortest leg window that satisfies the broad rules. The segment starts at the first leg’s `startIndex` and ends at the last leg’s `endIndex`. Extend one later leg at a time while the rules still hold and follow-through does not start before that next leg’s end. Keep the furthest valid end. Emit it and resume at the first later leg whose `startIndex` is after that end bar, so later broad segments do not share a bar. If the window is not valid, start one leg later. Bars after the last included leg are not part of the segment.
 **Broad rules** (all required), on the legs in the window. The bar span is `[first.startIndex, last.endIndex]` inclusive:
@@ -186,6 +186,10 @@ One entry per emitted range segment, same order as `results`. `testsHigh` / `tes
 | True break | Edges exist, then a poke whose excess is at least 1.5× the edge height, even if a later close returns | The segment ends on the bar before the poke |
 | False break | Edges exist, then a poke of 1.2× the edge height whose close is outside, and the next close returns between the edges | One segment through the return bar. `RangeHigh` stays on the edge, not the wick |
 | One direction | Overlapping bars that are one bull leg and not barbwire | `unclear` |
+| Three bars | Three overlapping bars with both separated edges | `unclear` |
+| Four bars | The same edges extended to four bars, with two opposite legs or barbwire | One tight label |
+| Span 1 flat | `swingSpan` `1`, alternating one-bar pivots, no new extreme, and adjacent bars that do not overlap enough to be tight | One `broad_trading_range` |
+| Span 1 trend | `swingSpan` `1`, a later same-direction leg makes a new extreme | No `broad_trading_range` |
 | Nested | A taller tight run fully contains a shorter-height tight run | Only the outer segment is emitted |
 | Invalid | Non-array, empty array | `TypeError` |
 | Contract | Any success path | `confidence === 1`, summary matches the template |
