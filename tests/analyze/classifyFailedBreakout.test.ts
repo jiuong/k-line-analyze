@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classifyFailedBreakout } from "../../src/analyze/classifyFailedBreakout.js";
+import { classifyTradingRange } from "../../src/analyze/classifyTradingRange.js";
 import type { Bar } from "../../src/types/bars.js";
 import { toTimeString } from "../../src/utils/time.js";
 
@@ -92,7 +93,9 @@ describe("classifyFailedBreakout", () => {
       "SignalBar",
       "Entry",
       "Stop",
-      "Target",
+      "TP1",
+      "TP2",
+      "TP3",
     ]);
     expect(item.levels[0]).toEqual({ name: "BreakBar", price: 13, time: timeAt(27) });
     expect(item.levels[1]).toEqual({ name: "BrokenEdge", price: 12, time: timeAt(12) });
@@ -100,8 +103,11 @@ describe("classifyFailedBreakout", () => {
     expect(item.levels[3]).toEqual({ name: "SignalBar", price: 8, time: timeAt(29) });
     expect(item.levels[4]).toEqual({ name: "Entry", price: 12, time: timeAt(29) });
     expect(item.levels[5]).toEqual({ name: "Stop", price: 14, time: timeAt(27) });
-    expect(item.levels[6]?.name).toBe("Target");
-    expect(item.levels[6]?.price).toBeLessThan(12);
+    const price = (name: string) => item.levels.find((level) => level.name === name)!.price;
+    const height = price("BrokenEdge") - price("TP2");
+    expect(price("TP2")).toBeLessThan(12);
+    expect(price("TP1")).toBe(price("Entry") - height / 2);
+    expect(price("TP3")).toBe(price("TP2") - height);
   });
 
   it("places the stop beyond the break extreme when tickSize is set", () => {
@@ -113,6 +119,9 @@ describe("classifyFailedBreakout", () => {
     const item = classifyFailedBreakout(bars, { tickSize: 0.25 }).results[0]!;
     expect(item.levels[4]).toEqual({ name: "Entry", price: 11.75, time: timeAt(29) });
     expect(item.levels[5]).toEqual({ name: "Stop", price: 14.25, time: timeAt(27) });
+    const price = (name: string) => item.levels.find((level) => level.name === name)!.price;
+    const height = price("BrokenEdge") - price("TP2");
+    expect(price("TP1")).toBe(11.75 - height / 2);
   });
 
   it("marks a downside break that closes back inside", () => {
@@ -128,7 +137,27 @@ describe("classifyFailedBreakout", () => {
     expect(item.levels[3]).toEqual({ name: "SignalBar", price: 2, time: timeAt(29) });
     expect(item.levels[4]).toEqual({ name: "Entry", price: 0, time: timeAt(29) });
     expect(item.levels[5]).toEqual({ name: "Stop", price: -2, time: timeAt(27) });
-    expect(item.levels[6]?.price).toBeGreaterThan(0);
+    const price = (name: string) => item.levels.find((level) => level.name === name)!.price;
+    const height = price("TP2") - price("BrokenEdge");
+    expect(price("TP2")).toBeGreaterThan(0);
+    expect(price("TP1")).toBe(price("Entry") + height / 2);
+    expect(price("TP3")).toBe(price("TP2") + height);
+  });
+
+  it("does not fail a break whose wick reaches one range height", () => {
+    const probe = shelf([bar(27, 12.6, 14, 12.4, 13)]);
+    const segment = classifyTradingRange(probe).results.find(
+      (item) => item.name === "broad_trading_range",
+    );
+    const high = segment?.levels.find((level) => level.name === "RangeHigh")?.price ?? 0;
+    const low = segment?.levels.find((level) => level.name === "RangeLow")?.price ?? 0;
+    const bars = shelf([
+      bar(27, 12.6, high + (high - low), 12.4, 13),
+      bar(28, 12, 12.5, 8, 10),
+    ]);
+    const result = classifyFailedBreakout(bars);
+    expect(result.summary).toBe("failedBreakouts=0; last=unclear");
+    expect(result.evidence).toEqual({ directions: [] });
   });
 
   it("does not fail a break that already has follow-through", () => {

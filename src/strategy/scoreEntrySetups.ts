@@ -1,0 +1,279 @@
+import { breakoutPullbackCandidates } from "../analyze/measureBreakoutPullback.js";
+import { classifyBreakoutPullback } from "../analyze/classifyBreakoutPullback.js";
+import { doubleTopBottomCandidates } from "../analyze/measureDoubleTopBottom.js";
+import { classifyDoubleTopBottom } from "../analyze/classifyDoubleTopBottom.js";
+import { failedBreakoutCandidates } from "../analyze/measureFailedBreakout.js";
+import { classifyFailedBreakout } from "../analyze/classifyFailedBreakout.js";
+import { majorTrendReversalCandidates } from "../analyze/measureMajorTrendReversal.js";
+import { classifyMajorTrendReversal } from "../analyze/classifyMajorTrendReversal.js";
+import { secondEntryCandidates } from "../analyze/measureSecondEntry.js";
+import { classifySecondEntry } from "../analyze/classifySecondEntry.js";
+import { wedgeCandidates } from "../analyze/measureWedge.js";
+import { classifyWedge } from "../analyze/classifyWedge.js";
+import type { Bar } from "../types/bars.js";
+import {
+  scanTrade,
+  scoreTradeStats,
+  settleSetup,
+  type InvalidSignal,
+  type ScoreTradeStats,
+  type SetupCandidate,
+  type SetupTrade,
+} from "../utils/setupMeasure.js";
+import { setupInOrder } from "../utils/setupPrices.js";
+import { toTimeString, toUnixSeconds } from "../utils/time.js";
+import type { TakeProfitName } from "../utils/takeProfit.js";
+import {
+  assertScoreTarget,
+  type ScoreFunctionId,
+} from "./scoreCatalog.js";
+
+export type PatternOverlap = {
+  partial: boolean;
+  nested: boolean;
+  outer: boolean;
+};
+
+export type IntervalRelation = "disjoint" | "partial" | "nested" | "outer";
+
+export type ScoreDetect = (prefix: readonly Bar[]) => readonly SetupCandidate[];
+
+export type ScoreEntryOptions = {
+  from: string | number;
+  to?: string | number;
+  functionId: ScoreFunctionId;
+  target?: TakeProfitName;
+  overlap?: Partial<PatternOverlap>;
+  swingSpan?: number;
+  /** Replaces the classifier. Tests use this to feed entries. */
+  detect?: ScoreDetect;
+};
+
+export type ScoreReport = {
+  functionId: ScoreFunctionId;
+  trades: SetupTrade[];
+  invalid: InvalidSignal[];
+  skipped: number;
+  stats: ScoreTradeStats;
+};
+
+type Span = { start: number; end: number };
+
+type LiveTrade = {
+  candidate: SetupCandidate;
+  span: Span;
+};
+
+const DEFAULT_OVERLAP: PatternOverlap = {
+  partial: false,
+  nested: false,
+  outer: false,
+};
+
+/** How `next` sits on `active`. Equal spans count as nested. A shared endpoint counts as partial. */
+export function intervalRelation(next: Span, active: Span): IntervalRelation {
+  if (next.end < active.start || active.end < next.start) return "disjoint";
+  const nextInside = next.start >= active.start && next.end <= active.end;
+  if (nextInside) return "nested";
+  const activeInside = active.start >= next.start && active.end <= next.end;
+  if (activeInside) return "outer";
+  return "partial";
+}
+
+export function relationAllowed(
+  relation: IntervalRelation,
+  overlap: PatternOverlap,
+): boolean {
+  if (relation === "disjoint") return true;
+  if (relation === "partial") return overlap.partial;
+  if (relation === "nested") return overlap.nested;
+  return overlap.outer;
+}
+
+/** Classify one closed prefix and return entry candidates. */
+export function detectScoreSetups(
+  functionId: ScoreFunctionId,
+  bars: Bar[],
+  target?: TakeProfitName,
+  swingSpan?: number,
+): SetupCandidate[] {
+  const chosen = assertScoreTarget(functionId, target);
+  const span = swingSpan === undefined ? undefined : { swingSpan };
+  switch (functionId) {
+    case "measureSecondEntry":
+      return secondEntryCandidates(classifySecondEntry(bars, span), chosen ?? "TP1");
+    case "measureFailedBreakout":
+      return failedBreakoutCandidates(classifyFailedBreakout(bars), chosen ?? "TP1");
+    case "measureBreakoutPullback":
+      return breakoutPullbackCandidates(classifyBreakoutPullback(bars, span));
+    case "measureWedge":
+      return wedgeCandidates(classifyWedge(bars, span));
+    case "measureMajorTrendReversal":
+      return majorTrendReversalCandidates(classifyMajorTrendReversal(bars, span));
+    case "measureDoubleTopBottom":
+      return doubleTopBottomCandidates(classifyDoubleTopBottom(bars, span));
+  }
+}
+
+/**
+ * Walk closed bars from `from` through `to`. A setup is taken only when its
+ * entry bar is the last bar of the prefix. Later bars settle the stop order.
+ */
+export function scoreEntrySetups(
+  bars: readonly Bar[],
+  options: ScoreEntryOptions,
+): ScoreReport {
+  assertBars(bars);
+  const overlap = resolveOverlap(options.overlap);
+  const target = options.detect
+    ? options.target
+    : assertScoreTarget(options.functionId, options.target);
+  const fromUnix = toUnixSeconds(options.from);
+  const toUnix = options.to === undefined
+    ? bars[bars.length - 1]!.time
+    : toUnixSeconds(options.to);
+  if (toUnix < fromUnix) {
+    throw new TypeError("scoreEntrySetups: to is before from");
+  }
+
+  const startIndex = bars.findIndex((bar) => bar.time >= fromUnix);
+  const endIndex = lastAtOrBefore(bars, toUnix);
+  if (startIndex < 0 || endIndex < startIndex) {
+    return emptyReport(options.functionId);
+  }
+
+  const window = bars.slice(0, endIndex + 1);
+  const detect = options.detect ?? ((prefix: readonly Bar[]) =>
+    detectScoreSetups(options.functionId, [...prefix], target, options.swingSpan));
+
+  const live: LiveTrade[] = [];
+  const accepted: SetupCandidate[] = [];
+  const invalid: InvalidSignal[] = [];
+  const seen = new Set<string>();
+  let skipped = 0;
+
+  for (let index = startIndex; index <= endIndex; index += 1) {
+    const prefix = window.slice(0, index + 1);
+    retainLive(live, prefix);
+    const now = toTimeString(window[index]!.time);
+    for (const candidate of detect(prefix)) {
+      if (candidate.entryTime !== now) continue;
+      const key = signalKey(candidate);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!setupInOrder(candidate.direction, candidate.entry, candidate.stop, candidate.target)) {
+        invalid.push(invalidFrom(candidate));
+        continue;
+      }
+      const span = patternSpan(candidate, window[index]!.time);
+      const blocked = live.some(
+        (item) => !relationAllowed(intervalRelation(span, item.span), overlap),
+      );
+      if (blocked) {
+        skipped += 1;
+        continue;
+      }
+      const booked: LiveTrade = { candidate, span };
+      live.push(booked);
+      accepted.push(candidate);
+    }
+  }
+
+  const trades: SetupTrade[] = [];
+  for (const candidate of accepted) {
+    const settled = settleSetup(window, candidate);
+    if ("trade" in settled) trades.push(settled.trade);
+    else invalid.push(settled.invalid);
+  }
+
+  return {
+    functionId: options.functionId,
+    trades,
+    invalid,
+    skipped,
+    stats: scoreTradeStats(trades),
+  };
+}
+
+function retainLive(live: LiveTrade[], prefix: readonly Bar[]): void {
+  for (let index = live.length - 1; index >= 0; index -= 1) {
+    const item = live[index]!;
+    const scan = scanTrade(prefix, {
+      direction: item.candidate.direction,
+      entry: item.candidate.entry,
+      stop: item.candidate.stop,
+      target: item.candidate.target,
+      entryTime: item.candidate.entryTime,
+    });
+    if (scan.status !== "pending" && scan.status !== "open") {
+      live.splice(index, 1);
+    }
+  }
+}
+
+function patternSpan(candidate: SetupCandidate, entryUnix: number): Span {
+  const start = toUnixSeconds(candidate.range.start);
+  const end = candidate.range.end === undefined
+    ? entryUnix
+    : toUnixSeconds(candidate.range.end);
+  if (end < start) {
+    throw new TypeError("scoreEntrySetups: pattern range end is before start");
+  }
+  return { start, end };
+}
+
+function signalKey(candidate: SetupCandidate): string {
+  return `${candidate.basis}|${candidate.direction}|${candidate.entryTime}|${candidate.entry}`;
+}
+
+function invalidFrom(candidate: SetupCandidate): InvalidSignal {
+  return {
+    basis: candidate.basis,
+    direction: candidate.direction,
+    signalTime: candidate.signalTime,
+    signalPrice: candidate.signalPrice,
+    entry: candidate.entry,
+    stop: candidate.stop,
+    target: candidate.target,
+    range: { ...candidate.range },
+    ...(candidate.targets !== undefined ? { targets: [...candidate.targets] } : {}),
+  };
+}
+
+function resolveOverlap(overlap: Partial<PatternOverlap> | undefined): PatternOverlap {
+  return {
+    partial: overlap?.partial ?? DEFAULT_OVERLAP.partial,
+    nested: overlap?.nested ?? DEFAULT_OVERLAP.nested,
+    outer: overlap?.outer ?? DEFAULT_OVERLAP.outer,
+  };
+}
+
+function assertBars(bars: readonly Bar[]): void {
+  if (!Array.isArray(bars) || bars.length === 0) {
+    throw new TypeError("scoreEntrySetups: bars must be a non-empty array");
+  }
+  for (let index = 1; index < bars.length; index += 1) {
+    if (bars[index]!.time < bars[index - 1]!.time) {
+      throw new TypeError("scoreEntrySetups: bars must be sorted by time");
+    }
+  }
+}
+
+function lastAtOrBefore(bars: readonly Bar[], toUnix: number): number {
+  let found = -1;
+  for (let index = 0; index < bars.length; index += 1) {
+    if (bars[index]!.time <= toUnix) found = index;
+    else break;
+  }
+  return found;
+}
+
+function emptyReport(functionId: ScoreFunctionId): ScoreReport {
+  return {
+    functionId,
+    trades: [],
+    invalid: [],
+    skipped: 0,
+    stats: scoreTradeStats([]),
+  };
+}

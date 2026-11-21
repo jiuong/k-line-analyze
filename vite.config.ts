@@ -32,6 +32,14 @@ function barsApi(): Plugin {
           res: ServerResponse,
         ) => Promise<boolean>;
       };
+      const scoreMod = (await server.ssrLoadModule(
+        path.join(repoRoot, "src/page/scoreMiddleware.ts"),
+      )) as {
+        handleScoreHttp: (
+          req: IncomingMessage,
+          res: ServerResponse,
+        ) => Promise<boolean>;
+      };
 
       server.middlewares.use(async (req, res, next) => {
         try {
@@ -39,6 +47,9 @@ function barsApi(): Plugin {
             return;
           }
           if (await catalogMod.handleCatalogHttp(req, res)) {
+            return;
+          }
+          if (await scoreMod.handleScoreHttp(req, res)) {
             return;
           }
           next();

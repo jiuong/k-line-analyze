@@ -10,6 +10,7 @@ import {
   isBullTrendBar,
   isDoji,
   isInsideBar,
+  signalBarFacts,
   isOutsideBar,
   isShaved,
   matchingBars,
@@ -69,6 +70,29 @@ describe("barPredicates", () => {
     expect(isDoji(mid)).toBe(false);
     expect(isBullTrendBar(mid)).toBe(false);
     expect(isBearTrendBar(mid)).toBe(false);
+  });
+
+  it("scores a bull signal bar and rejects a doji or a flat bar", () => {
+    const bull = candle(1, 10, 14, 10, 13);
+    const previous = candle(0, 9, 12, 8, 11);
+    const facts = signalBarFacts(bull, "up", previous);
+    expect(facts.trendBar).toBe(true);
+    expect(facts.doji).toBe(false);
+    expect(facts.signalQuality).toBe(true);
+    expect(facts.closeLocation).toBeCloseTo(0.75);
+    expect(facts.adverseTailRatio).toBe(0);
+
+    const doji = candle(2, 10, 14, 10, 10.5);
+    expect(signalBarFacts(doji, "up", previous).signalQuality).toBe(false);
+    expect(signalBarFacts(doji, "up", previous).doji).toBe(true);
+
+    const flat = candle(3, 5, 5, 5, 5);
+    const flatFacts = signalBarFacts(flat, "up", previous);
+    expect(flatFacts.closeLocation).toBeNull();
+    expect(flatFacts.adverseTailRatio).toBeNull();
+    expect(flatFacts.signalQuality).toBe(false);
+
+    expect(() => signalBarFacts(bull, "side" as "up", previous)).toThrow(TypeError);
   });
 
   it("treats both zero tails as shaved", () => {

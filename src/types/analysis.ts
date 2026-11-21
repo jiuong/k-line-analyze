@@ -130,7 +130,13 @@ export type AnalysisLabel =
   | "wedge_top"
   | "wedge_bottom"
   | "bull_major_reversal"
-  | "bear_major_reversal";
+  | "bear_major_reversal"
+  | "bull_spike"
+  | "bear_spike"
+  | "tight_bull_channel"
+  | "tight_bear_channel"
+  | "broad_bull_channel"
+  | "broad_bear_channel";
 
 /** One detected structure inside an analyzer output. */
 export type AnalyzeResult = {

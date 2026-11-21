@@ -595,6 +595,12 @@ describe("drawSetupReports", () => {
           rewardRisk: 2,
           maxRewardRisk: 1.5,
           outcome: "open",
+          revisions: [],
+          sizeMarks: [],
+          workingOrders: [],
+          activeStop: 90,
+          activeTarget: 120,
+          remainingSize: 1,
           range: {
             start: "2024-01-01T00:00:00Z",
             end: "2024-01-01T01:00:00Z",

@@ -14,6 +14,8 @@
     "src/chart/**/*.ts",
     "src/page/reviewModel.ts",
     "src/page/queryTime.ts",
+    "src/page/scoreTable.ts",
+    "src/strategy/scoreCatalog.ts",
     "src/analyze/**/*.ts",
     "src/types/**/*.ts",
     "src/utils/**/*.ts"

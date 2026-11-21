@@ -15,6 +15,14 @@ export type SecondEntryHit = {
   p2Index: number;
   p2Price: number;
   p3Price: number;
+  /** Adverse travel from the original impulse end, divided by that impulse's range. */
+  depthRatio: number | null;
+  /** P1 walked back from the original impulse start. */
+  p1RolledBack: boolean;
+  /** Later adverse extreme held the previous one. `null` when `entryCount` is 1. */
+  priorLegHeld: boolean | null;
+  /** With-trend hinges inside this pullback window. */
+  windowHingeCount: number;
 };
 
 export type SecondEntryFromPartsOptions = {
@@ -103,10 +111,11 @@ export function findSecondEntriesFrom(
         priorIndex: number;
         breakIndex: number;
         entryPrice: number;
+        adverseEnd: number;
       }> = [];
       for (const hinge of hinges) {
         const hit = entryAtHinge(bars, hinge.withTrend, bull, tick);
-        if (hit) counted.push(hit);
+        if (hit) counted.push({ ...hit, adverseEnd: hinge.adverse.endPrice });
       }
       if (counted.length < entryCount) continue;
       const chosen = counted[entryCount - 1]!;
@@ -147,6 +156,10 @@ export function findSecondEntriesFrom(
         p2Index: protective.p2Index,
         p2Price: protective.p2Price,
         p3Price: bull ? prior.low : prior.high,
+        depthRatio: impulseDepthRatio(bars, window.impulse, chosen.breakIndex, bull),
+        p1RolledBack: protective.p1Index !== window.impulse.startIndex,
+        priorLegHeld: heldPriorLeg(bull, entryCount, counted),
+        windowHingeCount: hinges.length,
       });
     }
   }
@@ -199,6 +212,31 @@ export function resolveProtectiveImpulse(
   }
 
   return { p1Index, p1Price, p2Index, p2Price };
+}
+
+function impulseDepthRatio(
+  bars: readonly Bar[],
+  impulse: SwingLeg,
+  breakIndex: number,
+  bull: boolean,
+): number | null {
+  const span = Math.abs(impulse.endPrice - impulse.startPrice);
+  if (span === 0) return null;
+  const extreme = pullbackAdverseExtreme(bars, impulse.endIndex, breakIndex, bull);
+  if (extreme === undefined) return null;
+  const travel = bull ? impulse.endPrice - extreme : extreme - impulse.endPrice;
+  return travel / span;
+}
+
+function heldPriorLeg(
+  bull: boolean,
+  entryCount: number,
+  counted: readonly { adverseEnd: number }[],
+): boolean | null {
+  if (entryCount < 2) return null;
+  const previous = counted[entryCount - 2]!.adverseEnd;
+  const current = counted[entryCount - 1]!.adverseEnd;
+  return bull ? current >= previous : current <= previous;
 }
 
 function pullbackAdverseExtreme(

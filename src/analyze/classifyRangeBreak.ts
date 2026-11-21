@@ -24,6 +24,8 @@ export type RangeBreakSide = "up" | "down";
 
 export type RangeBreakItemEvidence = {
   side: RangeBreakSide;
+  /** Break bar or the next bar reached one range-height beyond the broken edge. */
+  measured: boolean;
 };
 
 export type RangeBreakEvidence = {
@@ -40,6 +42,7 @@ type Break = {
   index: number;
   side: RangeBreakSide;
   edge: Level;
+  measured: boolean;
 };
 
 /** First close beyond each trading-range edge. A miss is a single `unclear` result. */
@@ -55,7 +58,7 @@ export function classifyRangeBreak(bars: Bar[]): AnalysisResult<RangeBreakEviden
   if (found.length === 0) return assemble([unclearResult(bars)], []);
   return assemble(
     found.map((item) => toResult(bars, item)),
-    found.map((item) => ({ side: item.side })),
+    found.map((item) => ({ side: item.side, measured: item.measured })),
   );
 }
 
@@ -79,13 +82,47 @@ function firstBreak(bars: readonly Bar[], range: RangeView): Break | undefined {
   for (let index = range.endIndex + 1; index < bars.length; index++) {
     const close = bars[index]!.close;
     if (close > range.high.price) {
-      return { index, side: "up", edge: range.high };
+      return {
+        index,
+        side: "up",
+        edge: range.high,
+        measured: reachedRangeHeight(bars, index, "up", range),
+      };
     }
     if (close < range.low.price) {
-      return { index, side: "down", edge: range.low };
+      return {
+        index,
+        side: "down",
+        edge: range.low,
+        measured: reachedRangeHeight(bars, index, "down", range),
+      };
     }
   }
   return undefined;
+}
+
+/** Furthest wick of the break bar and the next bar, one range-height past the broken edge. */
+function reachedRangeHeight(
+  bars: readonly Bar[],
+  index: number,
+  side: RangeBreakSide,
+  range: RangeView,
+): boolean {
+  const height = range.high.price - range.low.price;
+  if (!(height > 0)) return false;
+  const end = Math.min(index + 1, bars.length - 1);
+  if (side === "up") {
+    let extreme = bars[index]!.high;
+    for (let i = index + 1; i <= end; i++) {
+      extreme = Math.max(extreme, bars[i]!.high);
+    }
+    return extreme >= range.high.price + height;
+  }
+  let extreme = bars[index]!.low;
+  for (let i = index + 1; i <= end; i++) {
+    extreme = Math.min(extreme, bars[i]!.low);
+  }
+  return extreme <= range.low.price - height;
 }
 
 function toResult(bars: readonly Bar[], item: Break): AnalyzeResult {

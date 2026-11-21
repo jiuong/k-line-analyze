@@ -3,8 +3,11 @@ import type { Bar } from "../../src/types/bars.js";
 import {
   measureReport,
   rewardRisk,
+  tradePositionFromCandidate,
   resolveOutcome,
   resolveTradeResult,
+  scanTrade,
+  scoreTradeStats,
   summarizeTrades,
   type SetupTrade,
 } from "../../src/utils/setupMeasure.js";
@@ -33,6 +36,12 @@ function trade(partial: Partial<SetupTrade> & Pick<SetupTrade, "basis" | "outcom
     rewardRisk: 2,
     maxRewardRisk: null,
     range: { start: time(0), end: time(2) },
+    revisions: [],
+    sizeMarks: [],
+    workingOrders: [],
+    activeStop: 8,
+    activeTarget: 14,
+    remainingSize: partial.outcome === "open" ? 1 : 0,
     ...partial,
   };
 }
@@ -399,5 +408,87 @@ describe("summarizeTrades", () => {
     ]);
     expect(report.stats.count).toBe(0);
     expect(report.stats.winRate).toBeNull();
+  });
+});
+
+describe("scanTrade", () => {
+  it("stays pending until price trades, and resolveOutcome still says unfilled", () => {
+    const bars = [bar(0, 11, 9), bar(1, 11, 9.5)];
+    const prices = {
+      direction: "up" as const,
+      entry: 12,
+      stop: 8,
+      target: 14,
+      entryTime: time(0),
+    };
+    expect(scanTrade(bars, prices).status).toBe("pending");
+    expect(resolveOutcome(bars, prices)).toBe("unfilled");
+  });
+
+  it("is unfilled when the stop is hit before the entry", () => {
+    const bars = [bar(0, 11, 9), bar(1, 9, 7)];
+    const prices = {
+      direction: "up" as const,
+      entry: 12,
+      stop: 8,
+      target: 14,
+      entryTime: time(0),
+    };
+    expect(scanTrade(bars, prices).status).toBe("unfilled");
+    expect(resolveOutcome(bars, prices)).toBe("unfilled");
+  });
+});
+
+describe("scoreTradeStats", () => {
+  it("uses winner reward/risk and counts a loss as -1R", () => {
+    const stats = scoreTradeStats([
+      trade({ basis: "a", outcome: "win", rewardRisk: 2 }),
+      trade({ basis: "a", outcome: "loss", rewardRisk: 3 }),
+      trade({ basis: "a", outcome: "open" }),
+      trade({ basis: "a", outcome: "unfilled", rewardRisk: null }),
+    ]);
+    expect(stats.winRate).toBe(0.5);
+    expect(stats.avgPayoffRatio).toBe(2);
+    expect(stats.expectancy).toBe(0.5);
+    expect(stats.open).toBe(1);
+    expect(stats.unfilled).toBe(1);
+  });
+
+  it("is -1 when every decided trade loses", () => {
+    const stats = scoreTradeStats([
+      trade({ basis: "a", outcome: "loss", rewardRisk: 2 }),
+      trade({ basis: "a", outcome: "loss", rewardRisk: 4 }),
+    ]);
+    expect(stats.winRate).toBe(0);
+    expect(stats.avgPayoffRatio).toBeNull();
+    expect(stats.expectancy).toBe(-1);
+  });
+
+  it("copies the candidate identity onto a position", () => {
+    expect(
+      tradePositionFromCandidate({
+        basis: "high2",
+        direction: "up",
+        signalTime: time(1),
+        signalPrice: 11,
+        entry: 12,
+        stop: 9,
+        target: 15,
+        entryTime: time(2),
+        range: { start: time(0), end: time(3) },
+      }),
+    ).toEqual({
+      basis: "high2",
+      signalTime: time(1),
+      signalPrice: 11,
+      range: { start: time(0), end: time(3) },
+    });
+  });
+
+  it("leaves the three rates null when nothing is decided", () => {
+    const stats = scoreTradeStats([trade({ basis: "a", outcome: "open" })]);
+    expect(stats.winRate).toBeNull();
+    expect(stats.avgPayoffRatio).toBeNull();
+    expect(stats.expectancy).toBeNull();
   });
 });

@@ -52,6 +52,11 @@ button {
   cursor: pointer;
 }
 
+a.nav {
+  color: #58a6ff;
+  padding-bottom: 6px;
+}
+
 #status {
   flex-basis: 100%;
   min-height: 1.2em;
@@ -148,4 +153,72 @@ aside h2 {
 
 aside p {
   margin: 0 0 8px;
+}
+
+#metrics {
+  display: flex;
+  gap: 12px;
+}
+
+body.score main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px;
+  gap: 12px;
+}
+
+body.score select[multiple] {
+  min-width: 180px;
+  min-height: 96px;
+}
+
+.ranges {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.range-row {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+
+.targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.score-table-wrap {
+  flex: 1;
+  min-height: 160px;
+  overflow: auto;
+  border: 1px solid #30363d;
+}
+
+table.score {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+
+table.score th,
+table.score td {
+  padding: 6px 10px;
+  border-bottom: 1px solid #21262d;
+  text-align: left;
+}
+
+table.score th {
+  position: sticky;
+  top: 0;
+  background: #161b22;
+  cursor: pointer;
+}
+
+table.score .empty {
+  color: #8b949e;
 }

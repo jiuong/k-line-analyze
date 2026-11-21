@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>形态考核</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body class="score">
+    <header>
+      <form id="score-config">
+        <label>品种
+          <select id="symbols" multiple required></select>
+        </label>
+        <label>周期
+          <select id="timeframes" multiple required></select>
+        </label>
+        <div class="ranges">
+          <div id="range-list"></div>
+          <button type="button" id="add-range">添加时间段</button>
+        </div>
+        <label>分析函数
+          <select id="functions" multiple required></select>
+        </label>
+        <div id="targets" class="targets"></div>
+        <label class="check"><input id="partial" type="checkbox" /> 部分重叠</label>
+        <label class="check"><input id="nested" type="checkbox" /> 内嵌</label>
+        <label class="check"><input id="outer" type="checkbox" /> 外包</label>
+        <button type="submit">开始考核</button>
+        <a class="nav" href="/">Review</a>
+        <p id="status" role="status"></p>
+      </form>
+    </header>
+    <main>
+      <div class="checks" id="metrics">
+        <label class="check"><input type="checkbox" data-metric="winRate" checked /> 胜率</label>
+        <label class="check"><input type="checkbox" data-metric="expectancy" checked /> 数学期望</label>
+        <label class="check"><input type="checkbox" data-metric="avgPayoffRatio" checked /> 盈亏比</label>
+      </div>
+      <div class="score-table-wrap">
+        <table class="score">
+          <thead id="score-head"></thead>
+          <tbody id="score-body"></tbody>
+        </table>
+      </div>
+    </main>
+    <script type="module" src="./score.ts"></script>
+  </body>
+</html>

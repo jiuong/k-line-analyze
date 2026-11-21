@@ -1,5 +1,5 @@
 import type { Bar } from "../types/bars.js";
-import type { AnalyzeResult, Level, LevelName } from "../types/analysis.js";
+import type { AnalysisResult, AnalyzeResult, Level, LevelName } from "../types/analysis.js";
 import {
   measureReport,
   tradeRangeFrom,
@@ -7,6 +7,7 @@ import {
   type SetupReport,
 } from "../utils/setupMeasure.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
+import { attachTradeJudges, type TradeManageOptions } from "../strategy/tradeManage.js";
 import {
   classifyBreakoutPullback,
   type ClassifyBreakoutPullbackOptions,
@@ -17,16 +18,27 @@ const FUNCTION_ID = "measureBreakoutPullback";
 /** Measure breakout-pullback setups from `classifyBreakoutPullback`. */
 export function measureBreakoutPullback(
   bars: Bar[],
-  options?: ClassifyBreakoutPullbackOptions,
+  options?: ClassifyBreakoutPullbackOptions & TradeManageOptions,
 ): SetupReport {
   const classified = classifyBreakoutPullback(bars, options);
+  return measureReport(
+    FUNCTION_ID,
+    bars,
+    attachTradeJudges(breakoutPullbackCandidates(classified), options?.judges),
+  );
+}
+
+/** Entry candidates. The win-rate price is `Target`. */
+export function breakoutPullbackCandidates(
+  classified: AnalysisResult<{ directions?: readonly SetupDirection[] }>,
+): SetupCandidate[] {
+  const directions = classified.evidence?.directions;
   const candidates: SetupCandidate[] = [];
   classified.results.forEach((item, index) => {
-    const direction = classified.evidence.directions[index];
-    const candidate = toCandidate(item, direction);
+    const candidate = toCandidate(item, directions?.[index]);
     if (candidate) candidates.push(candidate);
   });
-  return measureReport(FUNCTION_ID, bars, candidates);
+  return candidates;
 }
 
 function toCandidate(

@@ -4,6 +4,65 @@ import { toTimeString } from "./time.js";
 
 export type SetupOutcome = "win" | "loss" | "open" | "unfilled";
 
+export type TradeAction =
+  | { kind: "adjust"; stop?: number; target?: number }
+  | { kind: "exit"; fraction: number; price: number }
+  | { kind: "add"; size: number; price: number };
+
+/** Identity of the setup that opened the position. Copied from `SetupCandidate`. */
+export type TradePosition = {
+  basis: string;
+  signalTime: TimeString;
+  signalPrice: number;
+  range: { start: TimeString; end?: TimeString };
+};
+
+export type TradeManageBar = {
+  direction: SetupDirection;
+  /** This position's setup identity. Not the extra facts kept in `context`. */
+  position: TradePosition;
+  entry: number;
+  averageEntry: number;
+  size: number;
+  stop: number;
+  target: number;
+  initialStop: number;
+  initialTarget: number;
+  entryTime: TimeString;
+  fillTime: TimeString;
+  /** First measured bar through `bar`, inclusive. No later bars. */
+  barsThroughClose: readonly Bar[];
+  barsBeforeEntry: readonly Bar[];
+  barsFromEntry: readonly Bar[];
+  bar: Bar;
+  context?: Readonly<Record<string, unknown>>;
+};
+
+/** One close. `undefined` or `[]` means no action. */
+export type TradeManager = (state: TradeManageBar) => readonly TradeAction[] | undefined;
+
+export type TradeLevelMark = {
+  time: TimeString;
+  stop: number;
+  target: number;
+};
+
+export type TradeSizeMark = {
+  time: TimeString;
+  kind: "exit" | "add";
+  price: number;
+  size: number;
+  remaining: number;
+  averageEntry: number;
+};
+
+export type WorkingOrder = {
+  kind: "exit" | "add";
+  price: number;
+  size: number;
+  placedAt: TimeString;
+};
+
 export type SetupTrade = {
   basis: string;
   direction: SetupDirection;
@@ -23,6 +82,18 @@ export type SetupTrade = {
   outcome: SetupOutcome;
   /** Span for overlay Entry/Stop/Target segments (pattern or entry→exit). */
   range: { start: TimeString; end?: TimeString };
+  /** Full-position stop/target changes. Empty when no manager ran. */
+  revisions: readonly TradeLevelMark[];
+  /** Filled exit and add orders. Empty when no manager ran. */
+  sizeMarks: readonly TradeSizeMark[];
+  /** Resting exit and add orders. Empty when no manager ran. */
+  workingOrders: readonly WorkingOrder[];
+  /** Stop in force at exit or at the end of the bars. */
+  activeStop: number;
+  /** Target in force at exit or at the end of the bars. */
+  activeTarget: number;
+  /** Size still open. `1` while open, `0` when flat or never filled. */
+  remainingSize: number;
   /** Optional extra target lines (name + price) for overlay labels. */
   targets?: SetupTargetLevel[];
   context?: Record<string, unknown>;
@@ -75,6 +146,8 @@ export type SetupCandidate = {
   /** Extra target lines for overlay (e.g. TP1–TP4). Win-rate still uses `target`. */
   targets?: readonly SetupTargetLevel[];
   context?: Record<string, unknown>;
+  /** Optional post-fill manager. `scanTrade` does not call it. */
+  manager?: TradeManager;
 };
 
 export type SetupReport = {
@@ -92,6 +165,8 @@ export type ResolveOutcomePrices = {
   stop: number;
   target: number;
   entryTime: TimeString;
+  /** Optional post-fill manager. `scanTrade` does not call it. */
+  manager?: TradeManager;
 };
 
 function assertFinite(price: number, name: string): void {
@@ -168,6 +243,12 @@ export function settleSetup(
         : settled.maxFavorable / planned.risk,
     outcome: settled.outcome,
     range: tradeRange,
+    revisions: [],
+    sizeMarks: [],
+    workingOrders: [],
+    activeStop: candidate.stop,
+    activeTarget: candidate.target,
+    remainingSize: settled.outcome === "open" ? 1 : 0,
   };
   if (candidate.targets !== undefined) trade.targets = [...candidate.targets];
   if (candidate.context !== undefined) trade.context = candidate.context;
@@ -188,6 +269,16 @@ export function measureReport(
   }
   const { stats, byBasis } = summarizeTrades(trades);
   return { functionId, trades, invalid, stats, byBasis };
+}
+
+/** Copy the candidate fields that identify this position. */
+export function tradePositionFromCandidate(candidate: SetupCandidate): TradePosition {
+  return {
+    basis: candidate.basis,
+    signalTime: candidate.signalTime,
+    signalPrice: candidate.signalPrice,
+    range: tradeRangeFrom(candidate.range),
+  };
 }
 
 /** Copy a classify result's span onto a trade for overlay segments. */
@@ -238,13 +329,26 @@ export type TradeResult = {
 };
 
 /**
- * Outcome plus max favorable excursion after fill, in one scan.
- * Scans from the bar after `entryTime`. Missing `entryTime` throws.
+ * `pending` means the window ended before a fill and the stop was not hit.
+ * `resolveTradeResult` still reports that case as `unfilled`.
  */
-export function resolveTradeResult(
+export type TradeScanStatus = "pending" | "unfilled" | "open" | "win" | "loss";
+
+export type TradeScan = {
+  status: TradeScanStatus;
+  maxFavorable: number;
+  exitTime?: TimeString;
+};
+
+/**
+ * Fill scan from the bar after `entryTime`.
+ * A window that ends before price touches entry or stop is `pending`.
+ * Stop before fill is `unfilled`.
+ */
+export function scanTrade(
   bars: readonly Bar[],
   prices: ResolveOutcomePrices,
-): TradeResult {
+): TradeScan {
   if (!Array.isArray(bars)) {
     throw new TypeError("resolveOutcome: bars must be an array");
   }
@@ -274,11 +378,11 @@ export function resolveTradeResult(
       break;
     }
     if (touchesStop(bar, direction, stop)) {
-      return { outcome: "unfilled", maxFavorable: 0 };
+      return { status: "unfilled", maxFavorable: 0 };
     }
   }
   if (fillIndex === undefined) {
-    return { outcome: "unfilled", maxFavorable: 0 };
+    return { status: "pending", maxFavorable: 0 };
   }
 
   let maxFavorable = 0;
@@ -290,14 +394,31 @@ export function resolveTradeResult(
     const hitStop = touchesStop(bar, direction, stop);
     const hitTarget = touchesTarget(bar, direction, target);
     const exitTime = toTimeString(bar.time);
-    if (hitStop) return { outcome: "loss", maxFavorable, exitTime };
-    if (hitTarget) return { outcome: "win", maxFavorable, exitTime };
+    if (hitStop) return { status: "loss", maxFavorable, exitTime };
+    if (hitTarget) return { status: "win", maxFavorable, exitTime };
   }
   const last = bars[bars.length - 1]!;
   return {
-    outcome: "open",
+    status: "open",
     maxFavorable,
     exitTime: toTimeString(last.time),
+  };
+}
+
+/**
+ * Outcome plus max favorable excursion after fill, in one scan.
+ * Scans from the bar after `entryTime`. Missing `entryTime` throws.
+ * A still-working order at the end of `bars` is `unfilled`.
+ */
+export function resolveTradeResult(
+  bars: readonly Bar[],
+  prices: ResolveOutcomePrices,
+): TradeResult {
+  const scan = scanTrade(bars, prices);
+  return {
+    outcome: scan.status === "pending" ? "unfilled" : scan.status,
+    maxFavorable: scan.maxFavorable,
+    exitTime: scan.exitTime,
   };
 }
 
@@ -378,4 +499,69 @@ export function summarizeTrades(trades: readonly SetupTrade[]): {
     byBasis[basis] = accumulate(group).stats;
   }
   return { stats, byBasis };
+}
+
+export type ScoreTradeStats = {
+  count: number;
+  filled: number;
+  wins: number;
+  losses: number;
+  open: number;
+  unfilled: number;
+  /** `wins / (wins + losses)`. Null when nothing is decided. */
+  winRate: number | null;
+  /** Mean planned reward/risk of winning trades. Null when there is no win. */
+  avgPayoffRatio: number | null;
+  /**
+   * Mean realized R of decided trades: a win adds `rewardRisk`, a loss adds `-1`.
+   * Null when nothing is decided. A winning trade with a null ratio is left out
+   * of this average and out of `avgPayoffRatio`.
+   */
+  expectancy: number | null;
+};
+
+/** Win rate, payoff ratio, and expectancy. Does not change `summarizeTrades`. */
+export function scoreTradeStats(trades: readonly SetupTrade[]): ScoreTradeStats {
+  if (!Array.isArray(trades)) {
+    throw new TypeError("scoreTradeStats: trades must be an array");
+  }
+  let wins = 0;
+  let losses = 0;
+  let open = 0;
+  let unfilled = 0;
+  let winRrSum = 0;
+  let winRrCount = 0;
+  let realized = 0;
+  let realizedCount = 0;
+  for (const trade of trades) {
+    if (trade.outcome === "win") {
+      wins += 1;
+      if (trade.rewardRisk !== null && Number.isFinite(trade.rewardRisk)) {
+        winRrSum += trade.rewardRisk;
+        winRrCount += 1;
+        realized += trade.rewardRisk;
+        realizedCount += 1;
+      }
+    } else if (trade.outcome === "loss") {
+      losses += 1;
+      realized -= 1;
+      realizedCount += 1;
+    } else if (trade.outcome === "open") {
+      open += 1;
+    } else {
+      unfilled += 1;
+    }
+  }
+  const decided = wins + losses;
+  return {
+    count: trades.length,
+    filled: wins + losses + open,
+    wins,
+    losses,
+    open,
+    unfilled,
+    winRate: decided === 0 ? null : wins / decided,
+    avgPayoffRatio: winRrCount === 0 ? null : winRrSum / winRrCount,
+    expectancy: realizedCount === 0 ? null : realized / realizedCount,
+  };
 }

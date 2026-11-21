@@ -5,6 +5,7 @@ import type {
   AnalyzeResult,
   Level,
 } from "../types/analysis.js";
+import { projectMeasuredMove } from "../utils/measuredMove.js";
 import { entryBeyond, stopBeyond, targetFrom, type SetupDirection } from "../utils/setupPrices.js";
 import { fillSummary } from "../utils/summary.js";
 import { barIndexAt, toTimeString } from "../utils/time.js";
@@ -55,7 +56,8 @@ export function classifyFailedBreakout(
     const edge = item.levels.find((level) => level.name === "BrokenEdge");
     const breakBar = item.levels.find((level) => level.name === "BreakBar");
     if (side === undefined || edge === undefined || breakBar === undefined) return;
-    if (hasFollow(follows, breakBar, edge)) return;
+    const measured = breaks.evidence.items[index]?.measured === true;
+    if (hasFollow(follows, breakBar, edge) || measured) return;
     const opposite = oppositeEdge(ranges, edge);
     if (opposite === undefined) return;
     const breakIndex = barIndexAt(bars, item.range.start, FUNCTION_ID);
@@ -139,6 +141,8 @@ function toResult(
   const signalPrice = item.side === "up" ? returned.low : returned.high;
   const stopPrice = item.side === "up" ? broke.high : broke.low;
   const entry = entryBeyond(item.edge.price, trade, tickSize);
+  const height = Math.abs(item.opposite.price - item.edge.price);
+  const oppositeTime = item.opposite.time;
   return {
     name: "failed_breakout",
     range: { start: breakTime, end: returnTime },
@@ -154,9 +158,19 @@ function toResult(
         time: breakTime,
       },
       {
-        name: "Target",
+        name: "TP1",
+        price: projectMeasuredMove(entry, height / 2, trade),
+        time: returnTime,
+      },
+      {
+        name: "TP2",
         price: targetFrom(item.opposite.price),
-        time: item.opposite.time,
+        time: oppositeTime,
+      },
+      {
+        name: "TP3",
+        price: targetFrom(projectMeasuredMove(item.opposite.price, height, trade)),
+        time: oppositeTime,
       },
     ],
   };

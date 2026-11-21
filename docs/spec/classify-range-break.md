@@ -28,7 +28,7 @@ function classifyRangeBreak(bars: Bar[]): AnalysisResult<RangeBreakEvidence>;
 | `BreakBar` | 突破 K 的 close |
 | `BrokenEdge` | 被穿过的 `RangeHigh` 或 `RangeLow` |
 
-`evidence.items[i].side` 为 `up` 或 `down`，且与 `results[i]` 对齐。没有离界收盘时只有一条 `unclear`，`evidence.items` 为 `[]`。
+`evidence.items[i].side` 为 `up` 或 `down`，且与 `results[i]` 对齐。`evidence.items[i].measured` 表示突破 K 与紧随的下一根里，突破方向的影线极值是否达到 1 倍区间高度之外。高度是该段 `RangeHigh - RangeLow`。向上为 `max(high) >= RangeHigh + 高度`，向下为 `min(low) <= RangeLow - 高度`，相等算达到。序列最后一根没有下一根时只看突破 K。`measured` 不改变这条是否为 `range_break`。没有离界收盘时只有一条 `unclear`，`evidence.items` 为 `[]`。
 
 `range.start` 是突破 K 的开盘时间，`end` 省略。扫描从该段 `range.end` 的下一根到最后一根。同一根 K 可以同时是两个已结束区间的第一次。
 

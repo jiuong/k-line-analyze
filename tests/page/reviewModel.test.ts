@@ -76,17 +76,23 @@ describe("REVIEW_TREE", () => {
 });
 
 describe("reviewSidebarItems", () => {
-  it("temporarily lists only the Second entry subtree", () => {
+  it("lists the Second entry and Failed breakout subtrees", () => {
     const items = reviewSidebarItems();
     const ids = items.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids[0]).toBe("measureSecondEntry");
-    expect(ids.filter((id) => id.startsWith("measure"))).toEqual(["measureSecondEntry"]);
+    expect(ids.filter((id) => id.startsWith("measure"))).toEqual([
+      "measureSecondEntry",
+      "measureFailedBreakout",
+    ]);
     expect(ids).toContain("classifySecondEntry");
     expect(ids).toContain("classifySwingTrend");
     expect(ids).toContain("classifySwingLeg");
-    expect(ids).not.toContain("measureFailedBreakout");
+    expect(ids).toContain("classifyFailedBreakout");
+    expect(ids).toContain("classifyRangeBreak");
+    expect(ids).toContain("classifyFollowThrough");
+    expect(ids).not.toContain("measureBreakoutPullback");
     expect(ids).not.toContain("classifyTrendlineBreak");
+    expect(ids).not.toContain("classifyWedge");
   });
 
   it("can still flatten the full REVIEW_TREE when passed explicitly", () => {

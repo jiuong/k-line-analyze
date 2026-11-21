@@ -22,7 +22,7 @@ function classifySecondEntry(
     entrySwingSpan?: number;
     swingSpan?: number;
   },
-): AnalysisResult<Record<string, never>>;
+): AnalysisResult<SecondEntryEvidence>;
 ```
 
 | Option | Default | Role |
@@ -64,6 +64,19 @@ function classifySecondEntry(
 ```text
 entries={count}; last={lastName}
 ```
+
+`evidence.items` 与非 `unclear` 结果逐条对齐。没有入场时 `items` 为 `[]`。这些字段不决定是否发单。
+
+| 字段 | 含义 |
+|------|------|
+| `k1` | 被突破的 K。`signalBarFacts`：`trendBar`、`doji`、`inside`、`outside`、`closeLocation`、`adverseTailRatio`、`signalQuality`。振幅为 0 时两个比例为 `null` |
+| `k2` | 突破 K。`trendBar`；`closeBeyondPrior` 表示收盘留在 K1 趋势侧极值之外 |
+| `depthRatio` | 从原 impulse 终点到突破 K 的逆向极值，除以原 impulse 幅度（P2 与原起点）。幅度为 0 或没有逆向极值为 `null` |
+| `p1RolledBack` | P1 是否离开原 impulse 起点 |
+| `priorLegHeld` | 多头为后一条 adverse leg 的终点不低于前一条；空头对称。`entryCount` 为 1 时为 `null` |
+| `windowHingeCount` | 该 pullback window 内 with-trend hinge 总数 |
+
+K1 不要求是 swing point。`signalQuality` 与 `classifySignalBar` 使用同一组阈值。
 
 ## 依赖
 

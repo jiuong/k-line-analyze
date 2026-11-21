@@ -1,13 +1,6 @@
 import type { Bar } from "../types/bars.js";
 import type { AnalysisResult, AnalyzeResult } from "../types/analysis.js";
-import { barRange, closeLocation, lowerTail, upperTail } from "../utils/barMetrics.js";
-import {
-  isBearTrendBar,
-  isBullTrendBar,
-  isDoji,
-  isInsideBar,
-  isOutsideBar,
-} from "../utils/barPredicates.js";
+import { signalBarFacts } from "../utils/barPredicates.js";
 import { entryBeyond, stopBeyond, type SetupDirection } from "../utils/setupPrices.js";
 import { fillSummary } from "../utils/summary.js";
 import { findSwings, type Swing, type SwingKind } from "../utils/swings.js";
@@ -16,10 +9,6 @@ import { toTimeString } from "../utils/time.js";
 const FUNCTION_ID = "classifySignalBar";
 
 const SUMMARY = "signalBars={count}; last={lastName}";
-
-const CLOSE_EDGE = 2 / 3;
-
-const TAIL_RATIO = 0.25;
 
 export type SignalBarItemEvidence = {
   inside: boolean;
@@ -72,44 +61,21 @@ function hits(bars: readonly Bar[], swings: readonly Swing[]): Hit[] {
   for (const [index, kinds] of byIndex) {
     if (kinds.includes("high") && kinds.includes("low")) continue;
     const kind = kinds[0]!;
-    const bar = bars[index]!;
-    const previous = bars[index - 1];
-    const inside = isInsideBar(bar, previous);
-    const outside = isOutsideBar(bar, previous);
-    if (!qualified(bar, kind, inside, outside)) continue;
+    const facts = signalBarFacts(
+      bars[index]!,
+      kind === "low" ? "up" : "down",
+      bars[index - 1],
+    );
+    if (!facts.signalQuality) continue;
     found.push({
       index,
       direction: kind === "low" ? "up" : "down",
-      inside,
-      outside,
+      inside: facts.inside,
+      outside: facts.outside,
     });
   }
   found.sort((left, right) => left.index - right.index);
   return found;
-}
-
-function qualified(
-  bar: Bar,
-  kind: SwingKind,
-  inside: boolean,
-  outside: boolean,
-): boolean {
-  if (isDoji(bar) || inside || outside) return false;
-  const range = barRange(bar);
-  if (range === 0) return false;
-  const location = closeLocation(bar);
-  if (kind === "low") {
-    return (
-      isBullTrendBar(bar) &&
-      location >= CLOSE_EDGE &&
-      lowerTail(bar) / range <= TAIL_RATIO
-    );
-  }
-  return (
-    isBearTrendBar(bar) &&
-    location <= 1 - CLOSE_EDGE &&
-    upperTail(bar) / range <= TAIL_RATIO
-  );
 }
 
 function toResult(

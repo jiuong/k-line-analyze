@@ -1,5 +1,5 @@
 import type { Bar } from "../types/bars.js";
-import type { AnalyzeResult, Level, LevelName } from "../types/analysis.js";
+import type { AnalysisResult, AnalyzeResult, Level, LevelName } from "../types/analysis.js";
 import {
   measureReport,
   tradeRangeFrom,
@@ -7,6 +7,7 @@ import {
   type SetupReport,
 } from "../utils/setupMeasure.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
+import { attachTradeJudges, type TradeManageOptions } from "../strategy/tradeManage.js";
 import {
   classifyMajorTrendReversal,
   type ClassifyMajorTrendReversalOptions,
@@ -17,15 +18,26 @@ const FUNCTION_ID = "measureMajorTrendReversal";
 /** Measure triggered major-trend-reversal setups from `classifyMajorTrendReversal`. */
 export function measureMajorTrendReversal(
   bars: Bar[],
-  options?: ClassifyMajorTrendReversalOptions,
+  options?: ClassifyMajorTrendReversalOptions & TradeManageOptions,
 ): SetupReport {
   const classified = classifyMajorTrendReversal(bars, options);
+  return measureReport(
+    FUNCTION_ID,
+    bars,
+    attachTradeJudges(majorTrendReversalCandidates(classified), options?.judges),
+  );
+}
+
+/** Entry candidates. The win-rate price is `Target`. */
+export function majorTrendReversalCandidates(
+  classified: AnalysisResult,
+): SetupCandidate[] {
   const candidates: SetupCandidate[] = [];
   for (const item of classified.results) {
     const candidate = toCandidate(item);
     if (candidate) candidates.push(candidate);
   }
-  return measureReport(FUNCTION_ID, bars, candidates);
+  return candidates;
 }
 
 function toCandidate(item: AnalyzeResult): SetupCandidate | undefined {

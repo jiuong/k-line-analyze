@@ -1,5 +1,5 @@
 import type { Bar } from "../types/bars.js";
-import type { AnalyzeResult, Level, LevelName } from "../types/analysis.js";
+import type { AnalysisResult, AnalyzeResult, Level, LevelName } from "../types/analysis.js";
 import { projectMeasuredMove } from "../utils/measuredMove.js";
 import {
   measureReport,
@@ -8,6 +8,7 @@ import {
   type SetupReport,
 } from "../utils/setupMeasure.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
+import { attachTradeJudges, type TradeManageOptions } from "../strategy/tradeManage.js";
 import {
   classifyDoubleTopBottom,
   type ClassifyDoubleTopBottomOptions,
@@ -18,15 +19,24 @@ const FUNCTION_ID = "measureDoubleTopBottom";
 /** Measure triggered double tops/bottoms with a 1x neckline measured move. */
 export function measureDoubleTopBottom(
   bars: Bar[],
-  options?: ClassifyDoubleTopBottomOptions,
+  options?: ClassifyDoubleTopBottomOptions & TradeManageOptions,
 ): SetupReport {
   const classified = classifyDoubleTopBottom(bars, options);
+  return measureReport(
+    FUNCTION_ID,
+    bars,
+    attachTradeJudges(doubleTopBottomCandidates(classified), options?.judges),
+  );
+}
+
+/** Entry candidates. The win-rate price is the 1x neckline measured move. */
+export function doubleTopBottomCandidates(classified: AnalysisResult): SetupCandidate[] {
   const candidates: SetupCandidate[] = [];
   for (const item of classified.results) {
     const candidate = toCandidate(item);
     if (candidate) candidates.push(candidate);
   }
-  return measureReport(FUNCTION_ID, bars, candidates);
+  return candidates;
 }
 
 function toCandidate(item: AnalyzeResult): SetupCandidate | undefined {

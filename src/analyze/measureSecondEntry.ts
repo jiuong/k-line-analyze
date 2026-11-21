@@ -8,7 +8,9 @@ import {
   type SetupTargetLevel,
 } from "../utils/setupMeasure.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
+import type { TakeProfitName } from "../utils/takeProfit.js";
 import { countedEntrySide } from "../utils/secondEntries.js";
+import { attachTradeJudges, type TradeManageOptions } from "../strategy/tradeManage.js";
 import {
   classifySecondEntry,
   type ClassifySecondEntryOptions,
@@ -18,7 +20,7 @@ const FUNCTION_ID = "measureSecondEntry";
 
 const TP_NAMES = ["TP1", "TP2", "TP3", "TP4"] as const;
 
-export type MeasureSecondEntryOptions = ClassifySecondEntryOptions & {
+export type MeasureSecondEntryOptions = ClassifySecondEntryOptions & TradeManageOptions & {
   /**
    * Precomputed `classifySecondEntry` result.
    * When set, skips another classify pass.
@@ -32,12 +34,24 @@ export function measureSecondEntry(
   options?: MeasureSecondEntryOptions,
 ): SetupReport {
   const classified = resolveClassified(bars, options);
+  return measureReport(
+    FUNCTION_ID,
+    bars,
+    attachTradeJudges(secondEntryCandidates(classified), options?.judges),
+  );
+}
+
+/** Entry candidates. `targetName` selects the win-rate price; default is `TP1`. */
+export function secondEntryCandidates(
+  classified: AnalysisResult,
+  targetName: TakeProfitName = "TP1",
+): SetupCandidate[] {
   const candidates: SetupCandidate[] = [];
   for (const item of classified.results) {
-    const candidate = toCandidate(item);
+    const candidate = toCandidate(item, targetName);
     if (candidate) candidates.push(candidate);
   }
-  return measureReport(FUNCTION_ID, bars, candidates);
+  return candidates;
 }
 
 function resolveClassified(
@@ -67,12 +81,15 @@ function resolveClassified(
   return classifySecondEntry(bars, options);
 }
 
-function toCandidate(item: AnalyzeResult): SetupCandidate | undefined {
+function toCandidate(
+  item: AnalyzeResult,
+  targetName: TakeProfitName,
+): SetupCandidate | undefined {
   const side = countedEntrySide(item.name);
   if (!side) return undefined;
   const entry = levelByName(item.levels, "Entry");
   const stop = levelByName(item.levels, "Stop");
-  const target = levelByName(item.levels, "TP1");
+  const target = levelByName(item.levels, targetName);
   const signal = levelByName(item.levels, "SignalBar");
   if (!entry || !stop || !target || !signal) return undefined;
 

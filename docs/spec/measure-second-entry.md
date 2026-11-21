@@ -17,11 +17,12 @@ function measureSecondEntry(
     majorSwingSpan?: number;
     entrySwingSpan?: number;
     swingSpan?: number;
+    judges?: TradeJudge[];
   },
 ): SetupReport;
 ```
 
-`options` 原样传给 `classifySecondEntry`（默认 `entryCount=2`、majorSpan=2、entrySpan=1）。
+除 `judges` 外，`options` 传给 `classifySecondEntry`（默认 `entryCount=2`、majorSpan=2、entrySpan=1）。`judges` 只挂到 candidate 的 `manager`，`scanTrade` 不执行它。协议见 [setup-measure.md](setup-measure.md#成交后管理)。
 
 ## 规则
 

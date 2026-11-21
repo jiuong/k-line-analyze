@@ -104,3 +104,87 @@
 | 3 | [impl-measure-double-top-bottom](impl-measure-double-top-bottom.md) | done |
 
 顺序 1 的两项互不依赖。顺序 2 等测量工具。双顶双底还要等颈线。信号 K 和微型双顶双底不在本层。
+
+## 形态考核
+
+规格：[score-entry-setups.md](../spec/score-entry-setups.md)。没有 Linear 父单。
+
+| 顺序 | 任务 | 状态 |
+|------|------|------|
+| 1 | [spec-score-entry-setups](spec-score-entry-setups.md) | done |
+| 2 | [export-setup-candidates](export-setup-candidates.md) | done |
+| 3 | [impl-score-entry-setups](impl-score-entry-setups.md) | done |
+| 4 | [api-score-job](api-score-job.md) | done |
+| 5 | [ui-score-page](ui-score-page.md) | done |
+
+## P8 趋势形态
+
+分段工具先做。三个分类函数都调用它，互不调用。没有图表侧栏。
+
+| 顺序 | 任务 | 状态 |
+|------|------|------|
+| 1 | [util-trend-form-span](util-trend-form-span.md) | done |
+| 2 | [impl-classify-spike](impl-classify-spike.md) | done |
+| 2 | [impl-classify-tight-channel](impl-classify-tight-channel.md) | done |
+| 2 | [impl-classify-broad-channel](impl-classify-broad-channel.md) | done |
+
+## Judge 封装
+
+成交后管理。`classify*` 与 K 线谓词保持原样。没有 Linear 父单。不改 `scanTrade`。`measure*` 只接收调用方传入的 `judges`。
+
+冲突按 [resolve-trade-conflict.md](../spec/resolve-trade-conflict.md) 决议：先读周期，judge 只提交意见，逆势平仓要等四步。不按历史准确率加权。
+
+一批完成后再开下一批。同一批里没有互相依赖的任务可以并行。
+
+### 批次 0 决议
+
+| 顺序 | 任务 | 状态 |
+|------|------|------|
+| 1 | [spec-resolve-trade-conflict](spec-resolve-trade-conflict.md) | done |
+| 2 | [impl-resolve-trade-conflict](impl-resolve-trade-conflict.md) | done |
+| 2 | [util-cycle-snapshot](util-cycle-snapshot.md) | done |
+| 2 | [util-reversal-sequence](util-reversal-sequence.md) | done |
+| 3 | [spec-trade-judge](spec-trade-judge.md) | done |
+| 3 | [util-judge-context](util-judge-context.md) | done |
+| 4 | [wire-opinion-manager](wire-opinion-manager.md) | done |
+
+### 批次 1–3 暂停
+
+具体 `judge*` 仍不实现。恢复时每个任务单改成只提交意见：趋势 K、外包、信号 K 的逆势不得自行平仓；反转信号不能单凭 K3 平仓；楔形、双顶双底、微型双顶双底、主要趋势反转、失败突破的逆势 `exit` 只是意见。
+
+### 批次 1 单 K
+
+依赖批次 0。暂停。只读当根和前一根，调用 `barPredicates`。不核对 `position`。
+
+| 顺序 | 任务 | 状态 |
+|------|------|------|
+| 1 | [impl-judge-trend-bar](impl-judge-trend-bar.md) | paused |
+| 1 | [impl-judge-signal-bar](impl-judge-signal-bar.md) | paused |
+| 1 | [impl-judge-inside-bar](impl-judge-inside-bar.md) | paused |
+| 1 | [impl-judge-outside-bar](impl-judge-outside-bar.md) | paused |
+| 1 | [impl-judge-doji](impl-judge-doji.md) | paused |
+
+### 批次 2 方向型组合
+
+依赖批次 0，不依赖批次 1。暂停。在已收盘的 K 上重跑对应 `classify*`，只看 `state.direction`。
+
+| 顺序 | 任务 | 状态 |
+|------|------|------|
+| 1 | [impl-judge-extreme-retest](impl-judge-extreme-retest.md) | paused |
+| 1 | [impl-judge-trendline-break](impl-judge-trendline-break.md) | paused |
+| 1 | [impl-judge-climax](impl-judge-climax.md) | paused |
+| 1 | [impl-judge-reversal-signal](impl-judge-reversal-signal.md) | paused |
+| 1 | [impl-judge-second-entry](impl-judge-second-entry.md) | paused |
+
+### 批次 3 身份型组合
+
+依赖批次 0。暂停。信号的 `basis`、`signalTime`、`range` 必须对上 `state.position`。
+
+| 顺序 | 任务 | 状态 |
+|------|------|------|
+| 1 | [impl-judge-failed-breakout](impl-judge-failed-breakout.md) | paused |
+| 1 | [impl-judge-breakout-pullback](impl-judge-breakout-pullback.md) | paused |
+| 1 | [impl-judge-wedge](impl-judge-wedge.md) | paused |
+| 1 | [impl-judge-double-top-bottom](impl-judge-double-top-bottom.md) | paused |
+| 1 | [impl-judge-micro-double](impl-judge-micro-double.md) | paused |
+| 1 | [impl-judge-major-trend-reversal](impl-judge-major-trend-reversal.md) | paused |

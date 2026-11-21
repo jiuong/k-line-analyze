@@ -1,5 +1,5 @@
 import type { Bar } from "../types/bars.js";
-import type { AnalyzeResult, Level, LevelName } from "../types/analysis.js";
+import type { AnalysisResult, AnalyzeResult, Level, LevelName } from "../types/analysis.js";
 import {
   measureReport,
   tradeRangeFrom,
@@ -7,25 +7,39 @@ import {
   type SetupReport,
 } from "../utils/setupMeasure.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
+import { attachTradeJudges, type TradeManageOptions } from "../strategy/tradeManage.js";
 import {
   classifyWedge,
   type ClassifyWedgeOptions,
+  type WedgeEvidence,
   type WedgeRole,
 } from "./classifyWedge.js";
 
 const FUNCTION_ID = "measureWedge";
 
 /** Measure triggered wedge setups from `classifyWedge`. */
-export function measureWedge(bars: Bar[], options?: ClassifyWedgeOptions): SetupReport {
+export function measureWedge(
+  bars: Bar[],
+  options?: ClassifyWedgeOptions & TradeManageOptions,
+): SetupReport {
   const classified = classifyWedge(bars, options);
+  return measureReport(
+    FUNCTION_ID,
+    bars,
+    attachTradeJudges(wedgeCandidates(classified), options?.judges),
+  );
+}
+
+/** Entry candidates. The win-rate price is `Target`. */
+export function wedgeCandidates(classified: AnalysisResult<WedgeEvidence>): SetupCandidate[] {
   const candidates: SetupCandidate[] = [];
   for (let index = 0; index < classified.results.length; index += 1) {
     const item = classified.results[index]!;
-    const role = classified.evidence.items[index]?.role;
+    const role = classified.evidence?.items[index]?.role;
     const candidate = toCandidate(item, role);
     if (candidate) candidates.push(candidate);
   }
-  return measureReport(FUNCTION_ID, bars, candidates);
+  return candidates;
 }
 
 function toCandidate(

@@ -88,6 +88,12 @@ describe("findSecondEntriesFrom", () => {
     expect(hits[0]!.entryPrice).toBe(56);
     expect(hits[0]!.p1Price).toBe(20);
     expect(hits[0]!.p1Price).toBeLessThan(hits[0]!.entryPrice);
+    expect(hits[0]).toMatchObject({
+      p1RolledBack: false,
+      priorLegHeld: true,
+      windowHingeCount: 2,
+    });
+    expect(hits[0]!.depthRatio).toBeGreaterThan(0);
   });
 
   it("drops high2 when breakIndex is past the impulse parent major", () => {
@@ -117,6 +123,8 @@ describe("findSecondEntriesFrom", () => {
     const second = findSecondEntriesFrom(bars, majors, undefined);
     expect(first).toHaveLength(1);
     expect(first[0]!.breakIndex).toBeLessThan(second[0]!.breakIndex);
+    expect(first[0]!.priorLegHeld).toBeNull();
+    expect(second[0]!.priorLegHeld).toBe(true);
   });
 
   it("rejects a non-integer entryCount", () => {

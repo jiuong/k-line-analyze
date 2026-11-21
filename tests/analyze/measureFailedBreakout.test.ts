@@ -69,21 +69,27 @@ describe("measureFailedBreakout", () => {
     expect(report.stats.winRate).toBeNull();
   });
 
-  it("marks a win when the opposite edge is hit first", () => {
-    // tickSize lifts the stop so a deep target bar can keep the range intact.
+  it("marks a win when TP1 is hit before the opposite edge", () => {
+    // High stays under the stop. Low touches TP1 and not TP2. The 15.5 high keeps the range.
     const bars = failedBreak();
-    bars.push(bar(30, 10, 15.5, -1, 0));
+    bars.push(bar(30, 10, 15.5, 4, 6));
     const report = measureFailedBreakout(bars, { tickSize: 2 });
     expect(report.trades).toHaveLength(1);
-    expect(report.trades[0]).toMatchObject({
+    const trade = report.trades[0]!;
+    expect(trade).toMatchObject({
       basis: "failed_breakout",
       direction: "down",
       signalPrice: 8,
       entry: 10,
       stop: 16,
-      target: 0,
+      target: 4,
       outcome: "win",
     });
+    expect(trade.targets).toEqual([
+      { name: "TP1", price: 4 },
+      { name: "TP2", price: 0 },
+      { name: "TP3", price: -12 },
+    ]);
     expect(report.stats.winRate).toBe(1);
   });
 

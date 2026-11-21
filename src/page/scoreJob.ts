@@ -1,0 +1,231 @@
+import type { Bar, FetchBarsParams, TimeFrame } from "../types/bars.js";
+import { isTimeFrame, timeframeSeconds } from "../types/bars.js";
+import { loadBars } from "../data/loadBars.js";
+import { scoreEntrySetups, type PatternOverlap, type ScoreReport } from "../strategy/scoreEntrySetups.js";
+import {
+  isScoreFunctionId,
+  scoreFunctionById,
+  type ScoreFunctionId,
+} from "../strategy/scoreCatalog.js";
+import { isTakeProfitName, type TakeProfitName } from "../utils/takeProfit.js";
+
+/** Bars loaded before `from` so the classifier can see structure. */
+export const SCORE_WARMUP_BARS = 300;
+
+export type ScoreRange = {
+  from: number;
+  to?: number;
+};
+
+export type ScoreJobFunction = {
+  id: ScoreFunctionId;
+  target?: TakeProfitName;
+};
+
+export type ScoreJobRequest = {
+  symbols: string[];
+  timeframes: TimeFrame[];
+  ranges: ScoreRange[];
+  functions: ScoreJobFunction[];
+  overlap: PatternOverlap;
+};
+
+export type ScoreRow = {
+  symbol: string;
+  timeframe: TimeFrame;
+  from: number;
+  to: number | null;
+  functionId: ScoreFunctionId;
+  functionLabel: string;
+  winRate: number | null;
+  avgPayoffRatio: number | null;
+  expectancy: number | null;
+  error?: string;
+};
+
+export type ScoreLoader = (params: FetchBarsParams) => Promise<readonly Bar[]>;
+
+export type ScoreRunner = (
+  bars: readonly Bar[],
+  options: {
+    from: number;
+    to?: number;
+    functionId: ScoreFunctionId;
+    target?: TakeProfitName;
+    overlap: PatternOverlap;
+  },
+) => ScoreReport;
+
+/** Validate a score job body. Throws `TypeError` on a bad field. */
+export function parseScoreRequest(body: unknown): ScoreJobRequest {
+  const record = asObject(body, "body");
+  return {
+    symbols: parseSymbols(record.symbols),
+    timeframes: parseTimeframes(record.timeframes),
+    ranges: parseRanges(record.ranges),
+    functions: parseFunctions(record.functions),
+    overlap: parseOverlap(record.overlap),
+  };
+}
+
+/** One row per symbol, timeframe, range, and function. A failed cell stays on its own row. */
+export async function* iterateScoreRows(
+  request: ScoreJobRequest,
+  deps: { load?: ScoreLoader; score?: ScoreRunner } = {},
+): AsyncGenerator<ScoreRow> {
+  const load = deps.load ?? ((params) => loadBars(params));
+  const score = deps.score ?? ((bars, options) => scoreEntrySetups(bars, options));
+  for (const symbol of request.symbols) {
+    for (const timeframe of request.timeframes) {
+      for (const range of request.ranges) {
+        for (const fn of request.functions) {
+          yield await scoreCell(symbol, timeframe, range, fn, request.overlap, load, score);
+        }
+      }
+    }
+  }
+}
+
+async function scoreCell(
+  symbol: string,
+  timeframe: TimeFrame,
+  range: ScoreRange,
+  fn: ScoreJobFunction,
+  overlap: PatternOverlap,
+  load: ScoreLoader,
+  score: ScoreRunner,
+): Promise<ScoreRow> {
+  const label = scoreFunctionById(fn.id).label;
+  const base = {
+    symbol,
+    timeframe,
+    from: range.from,
+    to: range.to ?? null,
+    functionId: fn.id,
+    functionLabel: label,
+  };
+  try {
+    const warmup = SCORE_WARMUP_BARS * timeframeSeconds(timeframe);
+    const bars = await load({
+      symbol,
+      timeframe,
+      from: Math.max(0, range.from - warmup),
+      ...(range.to !== undefined ? { to: range.to } : {}),
+    });
+    if (bars.length === 0) {
+      return { ...base, ...emptyMetrics(), error: "no bars" };
+    }
+    const report = score(bars, {
+      from: range.from,
+      to: range.to,
+      functionId: fn.id,
+      target: fn.target,
+      overlap,
+    });
+    return {
+      ...base,
+      winRate: report.stats.winRate,
+      avgPayoffRatio: report.stats.avgPayoffRatio,
+      expectancy: report.stats.expectancy,
+    };
+  } catch (err) {
+    return {
+      ...base,
+      ...emptyMetrics(),
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+function emptyMetrics(): Pick<ScoreRow, "winRate" | "avgPayoffRatio" | "expectancy"> {
+  return { winRate: null, avgPayoffRatio: null, expectancy: null };
+}
+
+function parseSymbols(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new TypeError("score: symbols must be a non-empty array");
+  }
+  return value.map((item) => {
+    if (typeof item !== "string" || item.trim() === "") {
+      throw new TypeError("score: each symbol must be a non-empty string");
+    }
+    return item.trim();
+  });
+}
+
+function parseTimeframes(value: unknown): TimeFrame[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new TypeError("score: timeframes must be a non-empty array");
+  }
+  return value.map((item) => {
+    if (typeof item !== "string" || !isTimeFrame(item)) {
+      throw new TypeError("score: timeframe is invalid");
+    }
+    return item;
+  });
+}
+
+function parseRanges(value: unknown): ScoreRange[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new TypeError("score: ranges must be a non-empty array");
+  }
+  return value.map((item) => {
+    const range = asObject(item, "range");
+    const from = finite(range.from, "range.from");
+    if (range.to === undefined || range.to === null) return { from };
+    const to = finite(range.to, "range.to");
+    if (to < from) throw new TypeError("score: range to is before from");
+    return { from, to };
+  });
+}
+
+function parseFunctions(value: unknown): ScoreJobFunction[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new TypeError("score: functions must be a non-empty array");
+  }
+  return value.map((item) => {
+    const record = asObject(item, "function");
+    if (typeof record.id !== "string" || !isScoreFunctionId(record.id)) {
+      throw new TypeError("score: unknown function");
+    }
+    if (record.target === undefined) return { id: record.id };
+    if (typeof record.target !== "string" || !isTakeProfitName(record.target)) {
+      throw new TypeError("score: target must be TP1, TP2, or TP3");
+    }
+    const spec = scoreFunctionById(record.id);
+    if (!spec.targets.includes(record.target)) {
+      throw new TypeError(`score: ${record.id} has no ${record.target}`);
+    }
+    return { id: record.id, target: record.target };
+  });
+}
+
+function parseOverlap(value: unknown): PatternOverlap {
+  const record = asObject(value, "overlap");
+  return {
+    partial: booleanField(record.partial, "overlap.partial"),
+    nested: booleanField(record.nested, "overlap.nested"),
+    outer: booleanField(record.outer, "overlap.outer"),
+  };
+}
+
+function asObject(value: unknown, name: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError(`score: ${name} must be an object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function finite(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`score: ${name} must be a finite number`);
+  }
+  return value;
+}
+
+function booleanField(value: unknown, name: string): boolean {
+  if (typeof value !== "boolean") {
+    throw new TypeError(`score: ${name} must be a boolean`);
+  }
+  return value;
+}

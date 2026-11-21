@@ -82,7 +82,7 @@ describe("classifyRangeBreak", () => {
     expect(result.functionId).toBe("classifyRangeBreak");
     expect(result.confidence).toBe(1);
     expect(result.summary).toBe("rangeBreaks=1; last=range_break");
-    expect(result.evidence.items).toEqual([{ side: "up" }]);
+    expect(result.evidence.items).toEqual([{ side: "up", measured: false }]);
     expect(result.results).toEqual([
       {
         name: "range_break",
@@ -113,7 +113,7 @@ describe("classifyRangeBreak", () => {
 
     bars.push(bar(7, 11, 12, 10.5, 11.5));
     const result = classifyRangeBreak(bars);
-    expect(result.evidence.items).toEqual([{ side: "up" }]);
+    expect(result.evidence.items).toEqual([{ side: "up", measured: true }]);
     expect(result.results).toEqual([
       {
         name: "range_break",
@@ -134,7 +134,7 @@ describe("classifyRangeBreak", () => {
     const low = edge(bars, "RangeLow");
     const result = classifyRangeBreak(bars);
     expect(result.summary).toBe("rangeBreaks=1; last=range_break");
-    expect(result.evidence.items).toEqual([{ side: "down" }]);
+    expect(result.evidence.items).toEqual([{ side: "down", measured: false }]);
     expect(result.results[0]).toEqual({
       name: "range_break",
       range: { start: timeAt(27) },
@@ -143,6 +143,33 @@ describe("classifyRangeBreak", () => {
         { name: "BrokenEdge", price: low!.price, time: low!.time },
       ],
     });
+  });
+
+  it("sets measured when the break bar or the next bar reaches one range height", () => {
+    const quiet = shelf([bar(27, 12.6, 14, 12.4, 13)]);
+    const high = edge(quiet, "RangeHigh")!;
+    const low = edge(quiet, "RangeLow")!;
+    const height = high.price - low.price;
+    const reach = (sideHigh: number, sideLow: number) =>
+      sideHigh >= high.price + height || sideLow <= low.price - height;
+
+    const onBreak = shelf([bar(27, 12.6, high.price + height, 12.4, 13)]);
+    const breakResult = classifyRangeBreak(onBreak);
+    expect(reach(high.price + height, 12.4)).toBe(true);
+    expect(breakResult.results[0]?.name).toBe("range_break");
+    expect(breakResult.evidence.items).toEqual([{ side: "up", measured: true }]);
+
+    const onNext = shelf([
+      bar(27, 12.6, 14, 12.4, 13),
+      bar(28, 13, high.price + height, 12.2, 14),
+    ]);
+    expect(classifyRangeBreak(onNext).evidence.items[0]).toEqual({
+      side: "up",
+      measured: true,
+    });
+
+    const down = shelf([bar(27, 0.2, 1, low.price - height, -1)]);
+    expect(classifyRangeBreak(down).evidence.items).toEqual([{ side: "down", measured: true }]);
   });
 
   it("returns unclear when no trading range is present", () => {

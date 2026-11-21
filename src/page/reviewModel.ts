@@ -347,17 +347,17 @@ export type ReviewSidebarItem = {
 };
 
 /**
- * Temporary sidebar roots: Second entry subtree only. Full `REVIEW_TREE` stays
+ * Sidebar roots: Second entry and Failed breakout. Full `REVIEW_TREE` stays
  * for `runReview` / catalog; other analyzers remain in code.
  */
 export const REVIEW_SIDEBAR_TREE: readonly ReviewTreeNode[] = REVIEW_TREE.filter(
-  (node) => node.id === "measureSecondEntry",
+  (node) => node.id === "measureSecondEntry" || node.id === "measureFailedBreakout",
 );
 
 /**
  * Flat sidebar list: each functionId once (measures first, then classifies).
  * Parent/child nesting in `REVIEW_TREE` does not affect checkboxes or drawing.
- * Default roots are `REVIEW_SIDEBAR_TREE` (SE-only, temporary).
+ * Default roots are `REVIEW_SIDEBAR_TREE`.
  */
 export function reviewSidebarItems(
   nodes: readonly ReviewTreeNode[] = REVIEW_SIDEBAR_TREE,

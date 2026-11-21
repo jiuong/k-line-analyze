@@ -47,7 +47,7 @@ signalBars={count}; last={lastName}
 
 ## 质量规则
 
-同一根 K 同时是摆动高点和摆动低点时跳过。`isDoji`、`isInsideBar`、`isOutsideBar` 都不合格。
+同一根 K 同时是摆动高点和摆动低点时跳过。质量调用 `signalBarFacts`。`isDoji`、`isInsideBar`、`isOutsideBar` 都不合格。Second Entry 复用同一函数，但不要求这根 K 是摆动拐点。
 
 | 侧 | 规则 |
 |----|------|

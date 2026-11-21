@@ -88,6 +88,7 @@ describe("classifySecondEntry", () => {
       },
     ]);
     expect(result.summary).toBe("entries=0; last=unclear");
+    expect(result.evidence.items).toEqual([]);
   });
 
   it("emits high2 on the second hinge of a bull ABC pullback (defaults major=2 entry=1)", () => {
@@ -106,6 +107,14 @@ describe("classifySecondEntry", () => {
     expect(byName.TP4?.price).toBeCloseTo(52 + 1.618 * 50);
     expect(byName.Stop?.price).toBe(20);
     expect(byName.SignalBar?.price).toBe(72);
+    expect(result.evidence.items).toHaveLength(1);
+    expect(result.evidence.items[0]).toMatchObject({
+      p1RolledBack: false,
+      priorLegHeld: true,
+      windowHingeCount: 2,
+    });
+    expect(result.evidence.items[0]?.depthRatio).toEqual(expect.any(Number));
+    expect(result.evidence.items[0]?.k1.doji).toBe(false);
   });
 
   it("applies tickSize to entry and stop on high2", () => {
@@ -122,6 +131,16 @@ describe("classifySecondEntry", () => {
     expect(result.results.some((item) => item.name === "low2")).toBe(true);
   });
 
+  it("still emits high2 when K1 is a doji and records that fact", () => {
+    const bars = abcBull();
+    const k1 = bars[10]!;
+    bars[10] = bar(10, 54, k1.high, k1.low, 54);
+    const result = classifySecondEntry(bars);
+    expect(result.results.map((item) => item.name)).toEqual(["high2"]);
+    expect(result.evidence.items[0]?.k1.doji).toBe(true);
+    expect(result.evidence.items[0]?.k1.signalQuality).toBe(false);
+  });
+
   it("emits the earlier high1 when entryCount is 1", () => {
     const bars = abcBull();
     const first = classifySecondEntry(bars, { entryCount: 1 });
@@ -129,12 +148,14 @@ describe("classifySecondEntry", () => {
     expect(first.results.map((item) => item.name)).toEqual(["high1"]);
     expect(first.summary).toBe("entries=1; last=high1");
     expect(first.results[0]!.range.end! < second.results[0]!.range.end!).toBe(true);
+    expect(first.evidence.items[0]?.priorLegHeld).toBeNull();
   });
 
   it("returns unclear when the window has fewer hinges than entryCount", () => {
     const result = classifySecondEntry(abcBull(), { entryCount: 3 });
     expect(result.results.map((item) => item.name)).toEqual(["unclear"]);
     expect(result.summary).toBe("entries=0; last=unclear");
+    expect(result.evidence.items).toEqual([]);
   });
 
   it("emits low1 when entryCount is 1 on a bear ABC pullback", () => {

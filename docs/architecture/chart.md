@@ -106,6 +106,8 @@ Contract detail: [specification § Integration boundary](../specification/chart.
 | Review page | [`web/`](../../web/) | Form, canvas, sidebar, setup-trades table | done |
 | Bars dev API | [`src/page/barsHandler.ts`](../../src/page/barsHandler.ts) | `GET /api/bars` → `loadBarsWithMeta` | done |
 | Catalog dev API | [`src/page/catalogMiddleware.ts`](../../src/page/catalogMiddleware.ts) | `GET /api/catalog` → sibling `trading.json` | done |
+| Score page | [`web/score.html`](../../web/score.html) | Config plus result table. No chart | done |
+| Score dev API | [`src/page/scoreMiddleware.ts`](../../src/page/scoreMiddleware.ts) | `POST /api/score`, `GET /api/score/:id` in a worker | done |
 | Bar types | [`src/types/bars.ts`](../../src/types/bars.ts) | Input `Bar`, `TimeFrame` | done |
 | Analysis types | [`src/types/analysis.ts`](../../src/types/analysis.ts) | `AnalysisResult`, `LevelName`, … | done (`scaffold-types`) |
 | Third-party lib | `@trading-playback/kline-chart` | Candles, axes, crosshair, coordinates, overlay slots | external |

@@ -14,7 +14,7 @@
 | *Ranges* | *Trading Price Action Trading Ranges* |
 | *Reversals* | *Trading Price Action Reversals* |
 
-本仓库是可计算简化：能对齐的写清出处；刻意省略的（always-in、信号棒质量、高周期等）不展开。
+本仓库是可计算简化：能对齐的写清出处。信号棒质量只出现在 `classifySecondEntry` 的 `evidence`，不筛单。高周期只负责选形态，见下一节。
 
 ## 本仓库怎么用这些形态
 
@@ -61,17 +61,17 @@
 
 **原文：** *Ranges* Ch.5 *Failed Breakouts, Breakout Pullbacks, and Breakout Tests*（约 p.99）；失败通论 *Reversals* Ch.9 *Failures*。术语表 *failed breakout* / *breakout pullback* 见三部曲 List of Terms。
 
-**语境：** 区间突破后**无跟随**，收盘回到区间内 → 假突破。方向与原突破相反。
+**语境：** 区间突破后**无跟随**，且突破 K 与下一根的最远影线没有走出 1 倍区间高度，收盘回到区间内 → 假突破。方向与原突破相反。
 
 **入场：** 「破了又收回」→ 突破方留不住价格。挂在被破边界（`BrokenEdge`）之外（反向）；收回棒极值只作 `SignalBar`。入场价确定后再写止损与止盈。
 
 **止损：** 原突破棒外侧。再创该极值 → 失败叙事被否，可能转为真突破。
 
-**止盈：** 同一区间对侧边界（区间另一边的常见目标）。
+**止盈：** `TP1` 是入场沿交易方向的半个区间高度，胜率只认这一档。`TP2` 是同一区间对侧边界。`TP3` 是对侧边界再沿交易方向走一个区间高度。
 
-**实现：** [classify-failed-breakout.md](../spec/classify-failed-breakout.md)、[measure-failed-breakout.md](../spec/measure-failed-breakout.md)。前提：`range_break` 且无匹配 `follow_through`。
+**实现：** [classify-failed-breakout.md](../spec/classify-failed-breakout.md)、[measure-failed-breakout.md](../spec/measure-failed-breakout.md)。前提：`range_break`，无匹配 `follow_through`，且 `measured` 为假。
 
-**简化：** 有跟随则归 BO-PB，不算失败突破。
+**简化：** 有跟随，或影线已走出 1 倍区间高度，都不算失败突破。有跟随的归 BO-PB。
 
 ---
 
@@ -149,12 +149,28 @@ Brooks 原文要点：触发后第一目标常测楔形起点一侧，再取形�
 
 ---
 
+## 多周期选择
+
+高周期（例如 H1）只判断当时是趋势还是震荡，并给出这一段的极值。低周期（例如 M5）再按配置决定用趋势形态还是震荡形态。入场、止损、止盈仍用被选中形态自己的点位，不用高周期极值改写。
+
+规格：[select-entry-setups.md](../spec/select-entry-setups.md)。
+
+---
+
+## 形态考核
+
+每个入场函数单独回放。只在入场 K 收盘时收下当时已经出现的信号，止损入场，入场之后的 K 才判定盈利、亏损或未离场。同形态能否部分重叠、内嵌或外包由配置决定。胜率、盈亏比和数学期望只统计已经分出胜负的单。
+
+规格：[score-entry-setups.md](../spec/score-entry-setups.md)。页面是 `web/score.html`，不画 K 线。
+
+---
+
 ## 对照
 
 | 形态 | 入场（一句话） | 止损 | 止盈 | 主出处 |
 |------|----------------|------|------|--------|
 | Second entry | 主趋势内回调后再突破 | 回调腿极值 | 前顺势腿测量 | *Trends* Ch.10；*Ranges* Ch.17 |
-| Failed breakout | 无跟随且收回区间 | 突破棒外 | 区间对侧 | *Ranges* Ch.5；*Reversals* Ch.9 |
+| Failed breakout | 无跟随、未走出 1 倍高度且收回区间 | 突破棒外 | TP1 半个区间高度 | *Ranges* Ch.5；*Reversals* Ch.9 |
 | Breakout pullback | 有跟随后回测再出发 | 回测腿极值 | 区间高度测量 | *Ranges* Ch.5 |
 | Wedge | 反向破第三腿起点 | Push3 外 | Push1→Push3 幅度 | *Reversals* Ch.5；*Ranges* Ch.18 |
 | Major trend reversal | 破线 + 再测后再突破 | 再测价外 | 通道高度测量 | *Reversals* Ch.3 |
@@ -166,6 +182,8 @@ Brooks 原文要点：触发后第一目标常测楔形起点一侧，再取形�
 
 | 文档 | 用途 |
 |------|------|
+| [select-entry-setups.md](../spec/select-entry-setups.md) | 高周期选形态，不改点位 |
+| [score-entry-setups.md](../spec/score-entry-setups.md) | 单函数因果考核：胜率、盈亏比、期望 |
 | [brooks-shared.md](../spec/brooks-shared.md) | 原子共享契约 |
 | [setup-measure.md](../spec/setup-measure.md) | 测量类型与胜负 |
 | [specification/chart.md](../specification/chart.md) | Review 侧栏与线段叠加 |

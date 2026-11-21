@@ -19,15 +19,15 @@ function measureFailedBreakout(
 
 ## 规则
 
-- 只收同时有 `Entry`、`Stop`、`Target`、`SignalBar` 的 `failed_breakout`
+- 只收同时有 `Entry`、`Stop`、`TP1`、`SignalBar` 的 `failed_breakout`
 - `basis` 为 `failed_breakout`。方向用分类结果 `evidence.directions`，不靠止损和入场谁高谁低来猜
-- 看多 `stop < entry < target`，看空相反。达不到的进入 `invalid`，不进胜率；勾选本 measure 时图上仍画 Entry / Stop / Target，并标 `Fail`
+- 看多 `stop < entry < TP1`，看空相反。达不到的进入 `invalid`，不进胜率；勾选本 measure 时图上仍画 Entry / Stop / TP1–TP3，并标 `Fail`
 - 信号价是 `SignalBar`，信号时间是 `Entry` 的 K
-- 三个价格用原子函数已有值。目标仍是区间对侧
+- 价格用原子函数已有值。胜率目标是 `TP1`。`targets` 带上 TP1–TP3，TP2 与 TP3 只画线
 
 ## Review 侧边栏
 
-树根勾选：侧栏胜率摘要 + 图上每笔 `Entry` / `Stop` / `Target` 线段（仅覆盖该笔形态 `range`，两端带同色文字标注；见 [`../specification/chart.md`](../specification/chart.md)）。达不到目标顺序的信号同样画这三根线，并标 `Fail`。
+树根勾选：侧栏胜率摘要 + 图上每笔 `Entry` / `Stop` / `TP1`–`TP3` 线段（仅覆盖该笔形态 `range`，两端带同色文字标注；见 [`../specification/chart.md`](../specification/chart.md)）。达不到目标顺序的信号同样画这些线，并标 `Fail`。
 
 ## 不做
 

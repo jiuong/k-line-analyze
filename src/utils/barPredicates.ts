@@ -1,8 +1,26 @@
 import type { Bar } from "../types/bars.js";
-import { barRange, body, lowerTail, upperTail } from "./barMetrics.js";
+import { barRange, body, closeLocation, lowerTail, upperTail } from "./barMetrics.js";
 
 /** |close − open| / (high − low). A zero-height bar is not a doji. */
 export const DOJI_BODY_RATIO = 0.25;
+
+/** Close must sit in the outer third of the range for `signalBarFacts`. */
+export const SIGNAL_CLOSE_EDGE = 2 / 3;
+
+/** Adverse tail / range maximum for `signalBarFacts`. */
+export const SIGNAL_TAIL_RATIO = 0.25;
+
+export type TradeSide = "up" | "down";
+
+export type SignalBarFacts = {
+  trendBar: boolean;
+  doji: boolean;
+  inside: boolean;
+  outside: boolean;
+  closeLocation: number | null;
+  adverseTailRatio: number | null;
+  signalQuality: boolean;
+};
 
 /** Minimum body / range for a bull or bear trend bar. */
 export const TREND_BAR_BODY_RATIO = 0.5;
@@ -41,6 +59,59 @@ function assertBars(bars: readonly Bar[]): void {
   if (!Array.isArray(bars)) {
     throw new TypeError("bars must be an array");
   }
+}
+
+/**
+ * Signal-bar facts for one bar. `up` is a bull signal, `down` a bear signal.
+ * A zero-height bar has null ratios and `signalQuality: false`.
+ * Same thresholds as `classifySignalBar`. This does not require a swing pivot.
+ */
+export function signalBarFacts(
+  bar: Bar,
+  side: TradeSide,
+  previous: Bar | undefined,
+): SignalBarFacts {
+  if (side !== "up" && side !== "down") {
+    throw new TypeError("signalBarFacts: side must be up or down");
+  }
+  const inside = isInsideBar(bar, previous);
+  const outside = isOutsideBar(bar, previous);
+  const range = barRange(bar);
+  const doji = isDoji(bar);
+  const trendBar = side === "up" ? isBullTrendBar(bar) : isBearTrendBar(bar);
+  if (range === 0) {
+    return {
+      trendBar: false,
+      doji: false,
+      inside,
+      outside,
+      closeLocation: null,
+      adverseTailRatio: null,
+      signalQuality: false,
+    };
+  }
+  const location = closeLocation(bar);
+  const adverseTailRatio =
+    side === "up" ? lowerTail(bar) / range : upperTail(bar) / range;
+  const atEdge =
+    side === "up"
+      ? location >= SIGNAL_CLOSE_EDGE
+      : location <= 1 - SIGNAL_CLOSE_EDGE;
+  return {
+    trendBar,
+    doji,
+    inside,
+    outside,
+    closeLocation: location,
+    adverseTailRatio,
+    signalQuality:
+      trendBar &&
+      !doji &&
+      !inside &&
+      !outside &&
+      atEdge &&
+      adverseTailRatio <= SIGNAL_TAIL_RATIO,
+  };
 }
 
 export function isDoji(bar: Bar, bodyRatio = DOJI_BODY_RATIO): boolean {

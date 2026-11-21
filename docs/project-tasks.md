@@ -153,10 +153,14 @@ No FR-2 Linear parent. Specs are done. Implementation progress is in [`tasks/REA
 | util-fib-retracement | Fibonacci retracement prices from bar extremes | done | `src/utils/fibonacci.ts` `projectFibRetracement` / `fibRetracementFromBars`. Direction from which extreme appears first. Defaults include `0` and `1`. Same-bar or zero range → `null`. Extension is a separate util. No `AnalysisResult` |
 | util-fib-extension | Fibonacci extension prices from V1/V2/V3 | done | `src/utils/fibonacci.ts` `projectFibExtension` / `fibExtensionFromBars`. Window high/low as V1/V2 by time; opposite extreme after V2 is V3. `price = V3 + r*(V2−V1)`. Defaults include levels above 1. Independent of retracement. No `AnalysisResult` |
 | impl-classify-range-break | First close beyond a trading range | done | `src/analyze/classifyRangeBreak.ts`. Label `range_break`. Levels `BreakBar` / `BrokenEdge`. One close per `classifyTradingRange` segment. No chart sidebar |
+| range-break-measured | Flag a one-range-height spike | done | `evidence.items[].measured`. Break bar and the next bar. Does not change which close is `range_break`. Equality counts |
 | util-setup-prices | Entry, stop, and target prices | done | `src/utils/setupPrices.ts` `entryBeyond`, `stopBeyond`, `targetFrom`. Omitted tick leaves the extreme. `targetFrom` forwards a given price. No `AnalysisResult` |
 | impl-classify-follow-through | Trend-bar run after a range break | done | `src/analyze/classifyFollowThrough.ts`. Label `follow_through`. Levels `BreakBar` / `FollowBar` / `BrokenEdge`. Minimum length is `FOLLOW_THROUGH_BARS`. No chart sidebar |
-| impl-classify-failed-breakout | Range break that returns inside | done | `src/analyze/classifyFailedBreakout.ts`. Label `failed_breakout`. No matching `follow_through`. Levels `BreakBar` / `ReturnBar` / `SignalBar` / `Entry` / `Stop` / `Target`. Target is the opposite range edge. No chart sidebar |
+| impl-classify-failed-breakout | Range break that returns inside | done | `src/analyze/classifyFailedBreakout.ts`. Label `failed_breakout`. No matching `follow_through` and `measured` is false. Levels `BreakBar` / `ReturnBar` / `SignalBar` / `Entry` / `Stop` / `TP1`–`TP3`. Stop unchanged. No chart sidebar |
+| failed-breakout-targets | Three take-profit levels | done | `TP1` is half a range height from entry and is the win-rate target. `TP2` is the opposite edge. `TP3` is one more height beyond `TP2`. A `measured` break is not a failure |
 | impl-classify-second-entry | Pullback-window H2/L2 with fib extension TPs | done | `classifySecondEntry` + `findSecondEntriesFrom`. Default `high2`/`low2`. P1–P3 / TP1–TP4. SwingTrend attaches `H2`/`L2`. No chart sidebar |
+| se-entry-evidence | Second entry bar and pullback evidence | done | `evidence.items` records K1/K2 facts and pullback geometry. Does not change which `highN`/`lowN` is emitted. Linear unavailable |
+| trade-manager-protocol | Post-fill adjust, exit, and add protocol | done | Types on `setupMeasure`. `assembleTradeManager` composes judges. `scanTrade` does not call the manager. Linear unavailable |
 | se-entry-count | Second entry ordinal switch | done | `entryCount` integer `>= 1`, default 2. Emits `highN`/`lowN`. Review `H/L` input. SwingTrend stays `H2`/`L2`. Linear [JIU-329](https://linear.app/jiuong/issue/JIU-329/second-entry入场序号开关-entrycount) |
 | impl-classify-signal-bar | Qualified swing signal bars | done | `src/analyze/classifySignalBar.ts`. Labels `bull_signal_bar` / `bear_signal_bar`. Close in the outer third and adverse tail at most `0.25` of the range. No chart sidebar |
 | impl-classify-climax | Trend-bar run or doubled leg | done | `src/analyze/classifyClimax.ts`. Labels `buy_climax` / `sell_climax`. Three trend bars, or a later leg at least twice the previous. No chart sidebar |
@@ -195,7 +199,7 @@ No FR-2 Linear parent. Task index: [`tasks/README.md`](tasks/README.md) § P7. S
 | util-setup-measure | Reward/risk, outcome, and win-rate summary | done | `src/utils/setupMeasure.ts`. Direction stays `up` / `down`. Writes `docs/spec/setup-measure.md` |
 | neckline-on-double | Emit the double's neckline | done | `Neckline` on every `classifyDoubleTopBottom` pair. No `Target` on the atom |
 | impl-measure-second-entry | Measure highN / lowN with TP1 | done | Depends on `util-setup-measure`. Target is `TP1`. `basis` follows `entryCount` |
-| impl-measure-failed-breakout | Measure failed breakouts | done | Depends on `util-setup-measure`. Target stays the opposite range edge |
+| impl-measure-failed-breakout | Measure failed breakouts | done | Depends on `util-setup-measure`. Win rate uses `TP1`. `TP2` and `TP3` are drawn only |
 | impl-measure-breakout-pullback | Measure breakout pullbacks | done | Depends on `util-setup-measure` |
 | impl-measure-wedge | Measure triggered wedges | done | Depends on `util-setup-measure`. Skips wedges with no `Entry`. Copies `role` onto `context` |
 | impl-measure-major-trend-reversal | Measure triggered major reversals | done | Depends on `util-setup-measure`. Signal price is `Retest` |
@@ -236,11 +240,83 @@ Specs: [`specification/chart.md`](specification/chart.md), [`architecture/chart.
 | chart-sidebar-independent-checks | Independent sidebar checkboxes (no parent gate) | done | [JIU-323](https://linear.app/jiuong/issue/JIU-323/fr-3-chart-sidebar-independent-checks-no-parent-gate). Nested tree kept for display; children always enabled; unchecking a parent does not clear descendants |
 | chart-measure-overlay | SetupReport Entry/Stop/Target + sidebar stats | done | [JIU-321](https://linear.app/jiuong/issue/JIU-321/fr-3-chart-measure-overlay-entrystoptarget-stats). `drawSetupReports`; `host.setReports`; Entry `#8b949e`, Stop `#f85149`, Target `#3fb950` |
 | chart-measure-tree-docs | Chart + measure specs for the tree sidebar | done | [JIU-322](https://linear.app/jiuong/issue/JIU-322/fr-3-chart-measure-tree-docs-chart-measure-specs) |
+| chart-sidebar-failed-breakout | Failed breakout on the review sidebar | done | `REVIEW_SIDEBAR_TREE` includes `measureFailedBreakout` beside Second entry. Flattened checks: Failed breakout measure/classify, Range break, Follow through. Measure draws Entry / Stop / TP1–TP3. Linear unavailable |
 | viz-third-party-chart | *(umbrella)* Integrate chart lib + overlay adapter | superseded | Split into `chart-dep-kline-chart`, `chart-util-east8-time`, `chart-map-bars-to-kline`, `chart-overlay-analysis`, `chart-adapter-host` |
 
 Order: `chart-util-east8-time` ∥ `chart-dep-kline-chart` ∥ `page-bars-api` → `chart-map-bars-to-kline` → (`scaffold-types`) → `chart-overlay-analysis` → `chart-adapter-host` → `page-review-host`.
 
 Out of scope this FR: playback, custom candle engine, indicator/trade layers, chart imports in analyze, pan/zoom/minimum candle size (those belong in `@trading-playback/kline-chart`).
+
+## Parent: Multi-timeframe entry selection
+
+No Linear parent — Linear MCP was unauthenticated. Higher timeframe chooses trend vs range setups; entry, stop, and target stay on the selected classify result.
+
+| ID | Task | Status | Notes |
+|----|------|--------|-------|
+| spec-select-entry-setups | Spec for configurable multi-timeframe setup selection | done | `docs/spec/select-entry-setups.md`. Default rule table. Theory pointer in `docs/theory/entry-setups.md` |
+| impl-higher-context | Read higher-timeframe regime, extremes, and location | done | `src/strategy/higherContext.ts`. Reuses `classifySwingTrend` and `classifyTradingRange`. Bars after the entry decision are dropped |
+| impl-select-entry-setups | Apply the rule table and filter existing setups | done | `src/strategy/selectEntrySetups.ts` + `entryStrategyConfig.ts`. Does not call `measure*` or rewrite prices |
+
+Order: `spec-select-entry-setups` → `impl-higher-context` → `impl-select-entry-setups`.
+
+## Parent: Trend form
+
+No Linear parent. One shared span helper, then three classifiers. A major trend may contain several small trends while each pullback retraces at most the prior small trend.
+
+| ID | Task | Status | Notes |
+|----|------|--------|-------|
+| util-trend-form-span | Group small trends and cut spike / tight / broad pieces | done | `src/utils/trendFormSpan.ts`. Depth `<= 1` stays in one span, including a touch of the prior start. No `AnalysisResult` |
+| impl-classify-spike | Label short-pause runs | done | `src/analyze/classifySpike.ts`. Labels `bull_spike` / `bear_spike`. A later run after a channel is another spike. No chart sidebar |
+| impl-classify-tight-channel | Label shallow narrow pullbacks | done | `src/analyze/classifyTightChannel.ts`. Single leg, at most 5 bars, depth at most `0.382`, price distance at most twice the average bar. One result can cover several small trends |
+| impl-classify-broad-channel | Label the depth-1 stretch that fails tight rules | done | `src/analyze/classifyBroadChannel.ts`. Labels `broad_bull_channel` / `broad_bear_channel`. Does not overlap a tight pullback |
+
+Order: `util-trend-form-span` → the three classifiers in parallel.
+
+## Parent: Entry scoring
+
+No Linear parent — Linear MCP was unauthenticated. Each entry function is replayed on closed bars. The score page has config and a result table only.
+
+| ID | Task | Status | Notes |
+|----|------|--------|-------|
+| spec-score-entry-setups | Spec for causal scoring, overlap, and the score page | done | `docs/spec/score-entry-setups.md`. Theory pointer in `docs/theory/entry-setups.md` |
+| export-setup-candidates | Share candidate builders with the six measure functions | done | TP1–TP3 for second entry and failed breakout. Measure reports keep their original target |
+| impl-score-entry-setups | Replay one function and settle stop orders | done | `src/strategy/scoreEntrySetups.ts`. `scanTrade` / `scoreTradeStats` in `setupMeasure.ts` |
+| api-score-job | Background job over symbol, timeframe, range, and function | done | `POST /api/score` starts a worker. A failed cell stays on its row |
+| ui-score-page | Config form and sortable result table | done | `web/score.html`. Review chart unchanged |
+
+Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page`.
+
+## Parent: Judge 封装
+
+No Linear parent. `classify*` and bar predicates stay unchanged. `scanTrade` is not changed. `measure*` only receives judges from the caller. Conflict rules: [`spec/resolve-trade-conflict.md`](spec/resolve-trade-conflict.md). Judges submit opinions. Batches 1–3 stay paused until each judge emits an opinion instead of a final action.
+
+Order: batch 0 resolution, then paused batches 1–3. Tasks inside a batch do not depend on each other.
+
+| ID | Task | Status | Notes |
+|----|------|--------|-------|
+| spec-resolve-trade-conflict | Cycle, opinion, four steps, and resolution rules | done | `docs/spec/resolve-trade-conflict.md`. No accuracy weights. Linear unavailable |
+| impl-resolve-trade-conflict | Resolve synthetic opinions into `TradeAction[]` | done | `src/strategy/resolveTradeConflict.ts`. Does not read bars or call `classify*` |
+| util-cycle-snapshot | Form and edge location of the last bar | done | `src/strategy/cycleSnapshot.ts`. Existing classifiers only. Edge band `0.25` |
+| util-reversal-sequence | Four reversal steps on the closed prefix | done | `src/strategy/reversalSequence.ts`. A new with-trend extreme clears all four |
+| spec-trade-judge | Judges return opinions; `TradeManageBar.position` | done | `docs/spec/trade-judge.md`. `position` copies `basis`, `signalTime`, `signalPrice`, `range` from `SetupCandidate`. No concrete `judge*` |
+| util-judge-context | Relation, same position, decisive bar, tighter stop | done | `src/strategy/judgeContext.ts`. `with` / `against`. All three identity fields must match. No `classify*` |
+| wire-opinion-manager | Assemble snapshot, steps, and resolution | done | `assembleTradeManager` collects opinions. `scanTrade` still does not call the manager |
+| impl-judge-trend-bar | Trail or exit on one trend bar | paused | `isBullTrendBar` / `isBearTrendBar`. `with` tightens. `against` exits only when the close is in the adverse third |
+| impl-judge-signal-bar | Trail or rest an exit on signal-bar quality | paused | `signalBarFacts` only. Does not call `classifySignalBar`. Against-position exit is an order beyond the bar |
+| impl-judge-inside-bar | Tighten to the mother bar | paused | `isInsideBar`. Stop moves only when the mother bar's adverse side is tighter |
+| impl-judge-outside-bar | Exit on an outside bar that closes against the position | paused | `isOutsideBar`. A with-trend outside bar does not loosen the stop |
+| impl-judge-doji | Partial exit on a doji while in profit | paused | `isDoji`. Does not add a second exit when this bar already has one |
+| impl-judge-extreme-retest | Trail to a with-trend inside retest | paused | `classifyExtremeRetest`. `against` does nothing. A retest whose decisive bar is already past does not act again |
+| impl-judge-trendline-break | Tighten after a countertrend line break | paused | `classifyTrendlineBreak`. `against` adjusts the stop. Does not flatten |
+| impl-judge-climax | Partial exit on three consecutive trend bars | paused | Bar path only. The doubled-leg path is not a judge |
+| impl-judge-reversal-signal | Exit on a three-bar reversal against the position | paused | `classifyReversalSignal`. Acts on K3. `with` does nothing |
+| impl-judge-second-entry | Add on a with-trend second entry | paused | `classifySecondEntry`. `against` does not flatten |
+| impl-judge-failed-breakout | Exit a breakout when that breakout fails | paused | Same position only. `against` exits. `with` on a `failed_breakout` position does not add or exit |
+| impl-judge-breakout-pullback | Add or exit on the matching breakout pullback | paused | Same position only. `with` adds. `against` exits |
+| impl-judge-wedge | Exit when the matching wedge completes against the position | paused | `classifyWedge`. `with` does nothing. A different position returns the received actions |
+| impl-judge-double-top-bottom | Exit when the matching double breaks its neckline against the position | paused | `classifyDoubleTopBottom`. `with` does nothing |
+| impl-judge-micro-double | Exit when the matching micro double triggers against the position | paused | `classifyMicroDouble`. `with` does nothing |
+| impl-judge-major-trend-reversal | Exit when the matching major reversal triggers against the position | paused | `classifyMajorTrendReversal`. Line-break tighten stays on `impl-judge-trendline-break` |
 
 ## How to add tasks
 

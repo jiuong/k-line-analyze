@@ -1,5 +1,11 @@
 import type { Bar } from "../types/bars.js";
 import type { AnalysisResult, AnalyzeResult, Level } from "../types/analysis.js";
+import {
+  isBearTrendBar,
+  isBullTrendBar,
+  signalBarFacts,
+  type SignalBarFacts,
+} from "../utils/barPredicates.js";
 import { projectFibExtension } from "../utils/fibonacci.js";
 import { countedEntryLabel, findSecondEntriesFrom } from "../utils/secondEntries.js";
 import { stopBeyond, type SetupDirection } from "../utils/setupPrices.js";
@@ -13,6 +19,24 @@ const SUMMARY = "entries={count}; last={lastName}";
 
 const TP_RATIOS = [1, 1.272, 1.414, 1.618] as const;
 const TP_NAMES = ["TP1", "TP2", "TP3", "TP4"] as const;
+
+export type SecondEntryK2Evidence = {
+  trendBar: boolean;
+  closeBeyondPrior: boolean;
+};
+
+export type SecondEntryItemEvidence = {
+  k1: SignalBarFacts;
+  k2: SecondEntryK2Evidence;
+  depthRatio: number | null;
+  p1RolledBack: boolean;
+  priorLegHeld: boolean | null;
+  windowHingeCount: number;
+};
+
+export type SecondEntryEvidence = {
+  items: SecondEntryItemEvidence[];
+};
 
 export type ClassifySecondEntryOptions = {
   tickSize?: number;
@@ -47,7 +71,7 @@ export type ClassifySecondEntryOptions = {
 export function classifySecondEntry(
   bars: Bar[],
   options?: ClassifySecondEntryOptions,
-): AnalysisResult<Record<string, never>> {
+): AnalysisResult<SecondEntryEvidence> {
   if (!Array.isArray(bars) || bars.length === 0) {
     throw new TypeError("classifySecondEntry: bars must be a non-empty array");
   }
@@ -61,8 +85,11 @@ export function classifySecondEntry(
     entrySwingSpan,
     functionId: FUNCTION_ID,
   });
-  if (hits.length === 0) return assemble([unclearResult(bars)]);
-  return assemble(hits.map((hit) => toResult(bars, hit, tickSize, entryCount)));
+  if (hits.length === 0) return assemble([unclearResult(bars)], []);
+  return assemble(
+    hits.map((hit) => toResult(bars, hit, tickSize, entryCount)),
+    hits.map((hit) => toEvidence(bars, hit)),
+  );
 }
 
 function toResult(
@@ -111,6 +138,26 @@ function toResult(
     name: countedEntryLabel(hit.bull, entryCount),
     range: { start: priorTime, end: breakTime },
     levels,
+  };
+}
+
+function toEvidence(
+  bars: readonly Bar[],
+  hit: ReturnType<typeof findSecondEntriesFrom>[number],
+): SecondEntryItemEvidence {
+  const prior = bars[hit.priorIndex]!;
+  const broke = bars[hit.breakIndex]!;
+  const side: SetupDirection = hit.bull ? "up" : "down";
+  return {
+    k1: signalBarFacts(prior, side, bars[hit.priorIndex - 1]),
+    k2: {
+      trendBar: hit.bull ? isBullTrendBar(broke) : isBearTrendBar(broke),
+      closeBeyondPrior: hit.bull ? broke.close > prior.high : broke.close < prior.low,
+    },
+    depthRatio: hit.depthRatio,
+    p1RolledBack: hit.p1RolledBack,
+    priorLegHeld: hit.priorLegHeld,
+    windowHingeCount: hit.windowHingeCount,
   };
 }
 
@@ -204,7 +251,10 @@ function unclearResult(bars: readonly Bar[]): AnalyzeResult {
   };
 }
 
-function assemble(results: AnalyzeResult[]): AnalysisResult<Record<string, never>> {
+function assemble(
+  results: AnalyzeResult[],
+  items: SecondEntryItemEvidence[],
+): AnalysisResult<SecondEntryEvidence> {
   const last = results[results.length - 1]!;
   const count = results.filter((item) => item.name !== "unclear").length;
   return {
@@ -212,6 +262,6 @@ function assemble(results: AnalyzeResult[]): AnalysisResult<Record<string, never
     results,
     summary: fillSummary(SUMMARY, { count, lastName: last.name }),
     confidence: 1,
-    evidence: {},
+    evidence: { items },
   };
 }

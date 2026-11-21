@@ -1,12 +1,15 @@
 import type { Bar } from "../types/bars.js";
-import type { AnalyzeResult, Level, LevelName } from "../types/analysis.js";
+import type { AnalysisResult, AnalyzeResult, Level, LevelName } from "../types/analysis.js";
 import {
   measureReport,
   tradeRangeFrom,
   type SetupCandidate,
   type SetupReport,
+  type SetupTargetLevel,
 } from "../utils/setupMeasure.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
+import type { TakeProfitName } from "../utils/takeProfit.js";
+import { attachTradeJudges, type TradeManageOptions } from "../strategy/tradeManage.js";
 import {
   classifyFailedBreakout,
   type ClassifyFailedBreakoutOptions,
@@ -14,31 +17,52 @@ import {
 
 const FUNCTION_ID = "measureFailedBreakout";
 
+const TP_NAMES = ["TP1", "TP2", "TP3"] as const;
+
 /** Measure failed-breakout setups from `classifyFailedBreakout`. */
 export function measureFailedBreakout(
   bars: Bar[],
-  options?: ClassifyFailedBreakoutOptions,
+  options?: ClassifyFailedBreakoutOptions & TradeManageOptions,
 ): SetupReport {
   const classified = classifyFailedBreakout(bars, options);
+  return measureReport(
+    FUNCTION_ID,
+    bars,
+    attachTradeJudges(failedBreakoutCandidates(classified), options?.judges),
+  );
+}
+
+/** Entry candidates. `targetName` selects the win-rate price; default is `TP1`. */
+export function failedBreakoutCandidates(
+  classified: AnalysisResult<{ directions?: readonly SetupDirection[] }>,
+  targetName: TakeProfitName = "TP1",
+): SetupCandidate[] {
+  const directions = classified.evidence?.directions;
   const candidates: SetupCandidate[] = [];
   classified.results.forEach((item, index) => {
-    const direction = classified.evidence.directions[index];
-    const candidate = toCandidate(item, direction);
+    const candidate = toCandidate(item, directions?.[index], targetName);
     if (candidate) candidates.push(candidate);
   });
-  return measureReport(FUNCTION_ID, bars, candidates);
+  return candidates;
 }
 
 function toCandidate(
   item: AnalyzeResult,
   direction: SetupDirection | undefined,
+  targetName: TakeProfitName,
 ): SetupCandidate | undefined {
   if (item.name !== "failed_breakout" || direction === undefined) return undefined;
   const entry = levelByName(item.levels, "Entry");
   const stop = levelByName(item.levels, "Stop");
-  const target = levelByName(item.levels, "Target");
+  const target = levelByName(item.levels, targetName);
   const signal = levelByName(item.levels, "SignalBar");
   if (!entry || !stop || !target || !signal) return undefined;
+
+  const targets: SetupTargetLevel[] = [];
+  for (const name of TP_NAMES) {
+    const level = levelByName(item.levels, name);
+    if (level) targets.push({ name, price: level.price });
+  }
 
   return {
     basis: "failed_breakout",
@@ -50,6 +74,7 @@ function toCandidate(
     target: target.price,
     entryTime: entry.time,
     range: tradeRangeFrom(item.range),
+    targets,
   };
 }
 

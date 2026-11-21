@@ -140,9 +140,9 @@ Machine-readable primary classification. Prefer stable professional terms.
 | `lower_high` | Later swing high strictly below the prior high and outside the tolerance band (`classifyExtremeRetest`) |
 | `bull_line_break` | Close above a bear channel's upper rail (`classifyTrendlineBreak`) |
 | `bear_line_break` | Close below a bull channel's lower rail (`classifyTrendlineBreak`) |
-| `range_break` | First close beyond a trading-range edge after that segment ends (`classifyRangeBreak`) |
+| `range_break` | First close beyond a trading-range edge after that segment ends. `measured` is a one-range-height wick on the break bar or the next bar (`classifyRangeBreak`) |
 | `follow_through` | Trend bars after a `range_break` that keep closing beyond the broken edge (`classifyFollowThrough`) |
-| `failed_breakout` | A `range_break` with no follow-through whose later close returns inside the broken edge (`classifyFailedBreakout`) |
+| `failed_breakout` | A `range_break` with no follow-through and `measured` false, whose later close returns inside the broken edge (`classifyFailedBreakout`) |
 | `micro_double_top` | Adjacent highs inside the price tolerance, and the later bar is not outside (`classifyMicroDouble`) |
 | `micro_double_bottom` | Adjacent lows inside the price tolerance, and the later bar is not outside (`classifyMicroDouble`) |
 | `double_top` | Two swing highs in one price band with a swing low between them (`classifyDoubleTopBottom`) |
@@ -151,6 +151,12 @@ Machine-readable primary classification. Prefer stable professional terms.
 | `wedge_bottom` | Three falling or flat swing lows, with the same gap rule (`classifyWedge`) |
 | `bull_major_reversal` | A `bear_line_break` followed by the next unused `higher_low` (`classifyMajorTrendReversal`) |
 | `bear_major_reversal` | A `bull_line_break` followed by the next unused `lower_high` (`classifyMajorTrendReversal`) |
+| `bull_spike` | Short-pause bull run of at least 3 trend bars (`classifySpike`) |
+| `bear_spike` | Short-pause bear run of at least 3 trend bars (`classifySpike`) |
+| `tight_bull_channel` | Bull channel whose pullbacks stay single-leg, shallow, and within twice the average bar (`classifyTightChannel`) |
+| `tight_bear_channel` | Bear channel with the same pullback limits (`classifyTightChannel`) |
+| `broad_bull_channel` | Bull depth-at-most-1 trend that fails the tight-channel limits (`classifyBroadChannel`) |
+| `broad_bear_channel` | Bear depth-at-most-1 trend that fails the tight-channel limits (`classifyBroadChannel`) |
 
 ```ts
 type AnalysisLabel =
@@ -196,7 +202,13 @@ type AnalysisLabel =
   | "wedge_top"
   | "wedge_bottom"
   | "bull_major_reversal"
-  | "bear_major_reversal";
+  | "bear_major_reversal"
+  | "bull_spike"
+  | "bear_spike"
+  | "tight_bull_channel"
+  | "tight_bear_channel"
+  | "broad_bull_channel"
+  | "broad_bear_channel";
   // extend per function (document in docs/spec + here)
 ```
 
@@ -274,7 +286,7 @@ The Brooks atom specs under `docs/spec/` reserve the names below. Do not add the
 
 Planned `AnalysisLabel` values: none.
 
-Implemented in this batch: `high1`, `high2`, `high3`, `low1`, `low2`, `low3`, `bull_signal_bar`, `bear_signal_bar`, `buy_climax`, `sell_climax`, `breakout_pullback`, `micro_double_top`, `micro_double_bottom`, `double_top`, `double_bottom`, `wedge_top`, `wedge_bottom`, `bull_major_reversal`, `bear_major_reversal`.
+Implemented in this batch: `high1`, `high2`, `high3`, `low1`, `low2`, `low3`, `bull_signal_bar`, `bear_signal_bar`, `buy_climax`, `sell_climax`, `breakout_pullback`, `micro_double_top`, `micro_double_bottom`, `double_top`, `double_bottom`, `wedge_top`, `wedge_bottom`, `bull_major_reversal`, `bear_major_reversal`, `bull_spike`, `bear_spike`, `tight_bull_channel`, `tight_bear_channel`, `broad_bull_channel`, `broad_bear_channel`.
 
 `Push1`, `Push2`, and `Push3` are in the type union. They are the wedge push extremes, earlier then later.
 

@@ -5,7 +5,7 @@
 | Module | Analyze |
 | Requirement | [FR-2](../requirements.md#fr-2-price-action-analysis-composable-functions) |
 | Specification | [`../specification/analyze.md`](../specification/analyze.md) |
-| Status | `classifyReversalSignal`, `classifySwingTrend`, `classifyTradingRange`, `classifyPullback`, `classifyTrendWithPullbacks`, `classifyTrendBar`, `classifyDoji`, `classifyInsideBar`, `classifyOutsideBar`, `classifySwingLeg`, `classifyBodyGap`, `classifyChannel`, `classifyExtremeRetest`, `classifyTrendlineBreak`, `classifyRangeBreak`, `classifyFollowThrough`, `classifyFailedBreakout`, `classifySecondEntry`, `classifySignalBar`, `classifyClimax`, `classifyBreakoutPullback`, `classifyMicroDouble`, `classifyDoubleTopBottom`, `classifyWedge`, and `classifyMajorTrendReversal` implemented; shared swing, gap, bar-shape, measured-move, and setup-price helpers in `src/utils/` |
+| Status | `classifyReversalSignal`, `classifySwingTrend`, `classifyTradingRange`, `classifyPullback`, `classifyTrendWithPullbacks`, `classifyTrendBar`, `classifyDoji`, `classifyInsideBar`, `classifyOutsideBar`, `classifySwingLeg`, `classifyBodyGap`, `classifyChannel`, `classifyExtremeRetest`, `classifyTrendlineBreak`, `classifyRangeBreak`, `classifyFollowThrough`, `classifyFailedBreakout`, `classifySecondEntry`, `classifySignalBar`, `classifyClimax`, `classifyBreakoutPullback`, `classifyMicroDouble`, `classifyDoubleTopBottom`, `classifyWedge`, `classifyMajorTrendReversal`, `classifySpike`, `classifyTightChannel`, and `classifyBroadChannel` implemented; shared swing, gap, bar-shape, measured-move, setup-price, and trend-form helpers in `src/utils/` |
 
 ---
 
@@ -68,6 +68,8 @@ flowchart LR
   caller -->|"results_plus_bars"| chartMod
 ```
 
+`src/strategy/selectEntrySetups.ts` is optional caller orchestration. It passes two caller-supplied `Bar[]` into existing analyzers and returns `EntryPlan`. Bar loading stays with the caller. Spec: [`../spec/select-entry-setups.md`](../spec/select-entry-setups.md).
+
 I/O and field semantics: [module specification](../specification/analyze.md). Shared types digest: [skill types-contract](../../.cursor/skills/kline-analyze-fn/references/types-contract.md).
 
 ---
@@ -91,7 +93,7 @@ Contract detail (fields, naming, errors): [specification § Shared contract](../
 | Analysis types | [`src/types/analysis.ts`](../../src/types/analysis.ts) | `AnalysisResult`, `AnalyzeResult`, `Level`, `LevelName`, `AnalysisLabel` | done (`scaffold-types`; shape updated by `reshape-analysis-result`) |
 | Bar types | [`src/types/bars.ts`](../../src/types/bars.ts) | MT5-aligned `Bar` (analyzer input) | done |
 | Analyze module skeleton | [`src/analyze/index.ts`](../../src/analyze/index.ts) | `AnalyzerFn` + re-exports | done (`scaffold-analyze-module`) |
-| Analyzers | `src/analyze/<functionId>.ts` | Pure PA functions | `classifyReversalSignal`, `classifySwingTrend`, `classifyTradingRange`, `classifyPullback`, `classifyTrendWithPullbacks`, `classifyTrendBar`, `classifyDoji`, `classifyInsideBar`, `classifyOutsideBar`, `classifySwingLeg`, `classifyBodyGap`, `classifyChannel`, `classifyExtremeRetest`, `classifyTrendlineBreak`, `classifyRangeBreak`, `classifyFollowThrough`, `classifyFailedBreakout`, `classifySecondEntry`, `classifySignalBar`, `classifyClimax`, `classifyBreakoutPullback`, `classifyMicroDouble`, `classifyDoubleTopBottom`, `classifyWedge`, and `classifyMajorTrendReversal` done |
+| Analyzers | `src/analyze/<functionId>.ts` | Pure PA functions | `classifyReversalSignal`, `classifySwingTrend`, `classifyTradingRange`, `classifyPullback`, `classifyTrendWithPullbacks`, `classifyTrendBar`, `classifyDoji`, `classifyInsideBar`, `classifyOutsideBar`, `classifySwingLeg`, `classifyBodyGap`, `classifyChannel`, `classifyExtremeRetest`, `classifyTrendlineBreak`, `classifyRangeBreak`, `classifyFollowThrough`, `classifyFailedBreakout`, `classifySecondEntry`, `classifySignalBar`, `classifyClimax`, `classifyBreakoutPullback`, `classifyMicroDouble`, `classifyDoubleTopBottom`, `classifyWedge`, `classifyMajorTrendReversal`, `classifySpike`, `classifyTightChannel`, and `classifyBroadChannel` done |
 | Time utils | [`src/utils/time.ts`](../../src/utils/time.ts) | Unix ↔ `TimeString`, and `barIndexAt` for a bar open time | done |
 | Summary helper | [`src/utils/summary.ts`](../../src/utils/summary.ts) | `fillSummary(template, vars)` | done (`util-fill-summary`) |
 | Swing helper | [`src/utils/swings.ts`](../../src/utils/swings.ts) | Shared pivot / swing detection | done (`util-swings`); used by `findSwingLegs`. `classifyTradingRange` reads those legs through `readSwingLegs` |
@@ -99,6 +101,7 @@ Contract detail (fields, naming, errors): [specification § Shared contract](../
 | Swing-leg helper | [`src/utils/swingLegs.ts`](../../src/utils/swingLegs.ts) | Consecutive swings as legs | done (`util-swing-legs`); used by `classifySwingLeg` |
 | Setup-measure helper | [`src/utils/setupMeasure.ts`](../../src/utils/setupMeasure.ts) | Planned reward/risk, fill outcome, win-rate summary | done (`util-setup-measure`); returns plain data, not `AnalysisResult` |
 | Measure functions | `src/analyze/measure*.ts` | `SetupReport` over classify setups | done for second-entry, failed-breakout, breakout-pullback, wedge, major-trend-reversal, and double-top-bottom |
+| Entry strategy | [`src/strategy/selectEntrySetups.ts`](../../src/strategy/selectEntrySetups.ts) | Higher-timeframe regime selects existing entry setups. Prices stay on the classify result | done (`select-entry-setups`) |
 | Function specs | [`docs/spec/`](../spec/) | Per-function algorithms and templates | seed exists |
 | Generator skill | [`.cursor/skills/kline-analyze-fn/`](../../.cursor/skills/kline-analyze-fn/SKILL.md) | Scaffold new analyzers from intent | done |
 
@@ -130,7 +133,7 @@ flowchart TB
   skill -.->|"generates"| fns
 ```
 
-Function index: [specification § Per-function specs](../specification/analyze.md#per-function-specs-index-only) (`classifyReversalSignal`, `classifySwingTrend`, `classifyTradingRange`, `classifyPullback`, `classifyTrendWithPullbacks`, `classifyTrendBar`, `classifyDoji`, `classifyInsideBar`, `classifyOutsideBar`, `classifySwingLeg`, `classifyBodyGap`, `classifyChannel`, `classifyExtremeRetest`, `classifyTrendlineBreak`, `classifyRangeBreak`, `classifyFollowThrough`, `classifyFailedBreakout`, `classifySecondEntry`, `classifySignalBar`, `classifyClimax`, `classifyBreakoutPullback`, `classifyMicroDouble`, `classifyDoubleTopBottom`, `classifyWedge`, and `classifyMajorTrendReversal` implemented). [`brooks-shared.md`](../spec/brooks-shared.md) records the shared contract. Pickup order: [`../tasks/README.md`](../tasks/README.md).
+Function index: [specification § Per-function specs](../specification/analyze.md#per-function-specs-index-only) (`classifyReversalSignal`, `classifySwingTrend`, `classifyTradingRange`, `classifyPullback`, `classifyTrendWithPullbacks`, `classifyTrendBar`, `classifyDoji`, `classifyInsideBar`, `classifyOutsideBar`, `classifySwingLeg`, `classifyBodyGap`, `classifyChannel`, `classifyExtremeRetest`, `classifyTrendlineBreak`, `classifyRangeBreak`, `classifyFollowThrough`, `classifyFailedBreakout`, `classifySecondEntry`, `classifySignalBar`, `classifyClimax`, `classifyBreakoutPullback`, `classifyMicroDouble`, `classifyDoubleTopBottom`, `classifyWedge`, `classifyMajorTrendReversal`, `classifySpike`, `classifyTightChannel`, and `classifyBroadChannel` implemented). [`brooks-shared.md`](../spec/brooks-shared.md) records the shared contract. Pickup order: [`../tasks/README.md`](../tasks/README.md).
 
 ---
 
