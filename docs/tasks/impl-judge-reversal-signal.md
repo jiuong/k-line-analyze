@@ -1,33 +1,36 @@
 # impl-judge-reversal-signal
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 2 |
-| 状态 | todo |
-| 规格 | [judge-reversal-signal.md](../spec/judge-reversal-signal.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[classify-reversal-signal.md](../spec/classify-reversal-signal.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-三根反转在 K3 收盘、且与持仓反向时离场。
+## Goal
 
-## 范围
+A three-bar reversal against the position submits an exit opinion. The opinion is not itself a flatten.
 
-- `src/strategy/judgeReversalSignal.ts`
-- `docs/spec/judge-reversal-signal.md`
-- `tests/strategy/judgeReversalSignal.test.ts`
+## Detection
 
-在 `barsThroughClose` 上调用 `classifyReversalSignal`。只处理 K3 就是 `state.bar` 的结果。
+Call `classifyReversalSignal` on `barsThroughClose`. `bull_reversal` is up. `bear_reversal` is down. The decisive bar is the `Confirm` level, and it must be `state.bar`.
 
-- `against`：`exit`。
-- `with`：返回收到的 `actions`。
+The function itself is the `TradeJudge`.
 
-同一段 K 线配多单和空单。K3 已经过去时不再发动作。
+## Behavior
 
-## 不做
+- `against`: one `{ role: "premise", relation: "against", act: "exit" }`.
+- `with`: `[]`.
+- K3 alone does not flatten. `resolveTradeConflict` still requires all four reversal steps.
 
-- 不改 `classifyReversalSignal`
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不核对 `position`
-- 不返回 `AnalysisResult`
+No position identity check.
+
+## Test
+
+`tests/strategy/judgeReversalSignal.test.ts`
+
+- Bear reversal, long, Confirm is the current bar: one `exit` opinion.
+- Bull reversal, short: the same.
+- The reversal agrees with the position: `[]`.
+- Confirm is not the current bar: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

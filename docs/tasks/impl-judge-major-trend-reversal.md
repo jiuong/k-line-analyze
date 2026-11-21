@@ -1,33 +1,34 @@
 # impl-judge-major-trend-reversal
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 3 |
-| 状态 | todo |
-| 规格 | [judge-major-trend-reversal.md](../spec/judge-major-trend-reversal.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[impl-classify-major-trend-reversal](impl-classify-major-trend-reversal.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-同一笔主要趋势反转在再突破当根完成、且与持仓相反时整笔离场。
+## Goal
 
-## 范围
+A major trend reversal that matches the open position submits an exit opinion when it triggers against that position.
 
-- `src/strategy/judgeMajorTrendReversal.ts`
-- `docs/spec/judge-major-trend-reversal.md`
-- `tests/strategy/judgeMajorTrendReversal.test.ts`
+## Detection
 
-在 `barsThroughClose` 上调用 `classifyMajorTrendReversal`。决定性 K 必须是 `state.bar`。`basis`、`signalTime`、`range` 必须对上 `state.position`。对不上时返回收到的 `actions`。
+`judgeMajorTrendReversal(swingSpan?)` returns a `TradeJudge`. Omitted `swingSpan` is `2`, the same default as `classifyMajorTrendReversal`. `bull_major_reversal` is up. `bear_major_reversal` is down. The decisive bar is the `Entry` level, the bar that closes through the retest extreme. It must be `state.bar`.
 
-- `against`：`exit`。
-- `with`：返回收到的 `actions`。
+`samePosition` must match. `signalTime` is the `Entry` time. Otherwise `[]`.
 
-单独破线只收紧止损，留在 `impl-judge-trendline-break`。同一段 K 线配多单和空单，再配一个 `position` 对不上的 `state`。
+## Behavior
 
-## 不做
+- `against`: one `{ role: "premise", relation: "against", act: "exit" }`.
+- `with`: `[]`.
+- A line break alone is not this judge's tighten. That stays on `judgeTrendlineBreak`. A retest alone is not an exit.
 
-- 不把仅有破线或仅有再测当成离场
-- 不改 `classifyMajorTrendReversal`
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不返回 `AnalysisResult`
+## Test
+
+`tests/strategy/judgeMajorTrendReversal.test.ts`
+
+- Matching position, reversal against it, Entry is current: one `exit` opinion.
+- Matching position, reversal with it: `[]`.
+- A different position, or Entry is not current: `[]`.
+- A line break without the reversal's Entry: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

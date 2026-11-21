@@ -1,34 +1,38 @@
 # impl-judge-climax
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 2 |
-| 状态 | todo |
-| 规格 | [judge-climax.md](../spec/judge-climax.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[impl-classify-climax](impl-classify-climax.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-连续至少三根同向趋势 K 的最后一根收盘，且与持仓同向时，部分离场。
+## Goal
 
-## 范围
+Three consecutive trend bars in the position's direction submit a premise partial. The doubled-leg path is ignored.
 
-- `src/strategy/judgeClimax.ts`
-- `docs/spec/judge-climax.md`
-- `tests/strategy/judgeClimax.test.ts`
+## Detection
 
-只采用 `classifyClimax` 里 `source` 为 `bars` 的结果。腿幅度至少为前一段两倍的那条不发动作。决定性 K 必须是 `state.bar`。
+Call `classifyClimax` on `barsThroughClose`. Use a result only when `evidence.items` at the same index has `source: "bars"`. `buy_climax` is up. `sell_climax` is down. The decisive bar is `range.end`, and it must be `state.bar`.
 
-- `with`：部分 `exit`，价格为当根收盘。
-- `against`：返回收到的 `actions`。
+No new swing argument. The function itself is the `TradeJudge`.
 
-夹具只用连续三根趋势 K。同一段 K 线配多单和空单。
+## Behavior
 
-## 不做
+- `with`: one `{ role: "premise", relation: "with", act: "partial", fraction, price }`. `price` is the close. `fraction` is the value in `docs/spec/judge-climax.md`.
+- `against`: `[]`.
+- `source: "legs"`: `[]`.
+- Not a reverse entry.
 
-- 不把高潮当作反手入场
-- 不改 `classifyClimax`
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不核对 `position`
-- 不返回 `AnalysisResult`
+No position identity check.
+
+## Test
+
+`tests/strategy/judgeClimax.test.ts`
+
+- Three bull trend bars, long, last bar is current: one `partial` at the close.
+- Three bear trend bars, short: the same.
+- The climax is against the position: `[]`.
+- A doubled-leg climax is not used.
+- The decisive bar is not current: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

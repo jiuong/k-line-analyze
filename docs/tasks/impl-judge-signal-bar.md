@@ -1,33 +1,35 @@
 # impl-judge-signal-bar
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 1 |
-| 状态 | todo |
-| 规格 | [judge-signal-bar.md](../spec/judge-signal-bar.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[util-bar-predicates](util-bar-predicates.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-当根满足信号 K 质量时，顺向把止损收到这根 K 外侧；逆向在这根 K 外侧挂离场单。
+## Goal
 
-## 范围
+Signal-bar quality on the current bar submits a management opinion. It does not read the action list.
 
-- `src/strategy/judgeSignalBar.ts`
-- `docs/spec/judge-signal-bar.md`
-- `tests/strategy/judgeSignalBar.test.ts`
+## Detection
 
-只调用 `signalBarFacts`。当根须是趋势 K，收盘在外侧三分之一，不利影线不超过区间的 0.25，并且不是十字、内包或外包。
+Call `signalBarFacts` only. Do not call `classifySignalBar`.
 
-- `with`：`adjust` 止损到这根 K 外侧，且必须更紧。
-- `against`：`exit` 的价格在这根 K 外侧，不等于收盘，从下一根挂单。
+Ask for the position's direction. `signalQuality: false` submits nothing.
 
-同一根 K，多单和空单各测一次。质量不合格时返回收到的 `actions`。
+## Behavior
 
-## 不做
+- Quality holds and the stop beyond the bar is tighter: one `{ role: "manage", relation: "with", act: "tighten" }`. Long uses the low. Short uses the high.
+- The same bar as a signal against the position submits nothing. It does not rest an exit beyond the bar.
 
-- 不调用 `classifySignalBar`
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不核对 `position`
-- 不返回 `AnalysisResult`
+No position identity check.
+
+## Test
+
+`tests/strategy/judgeSignalBar.test.ts`
+
+- Long, bull signal quality, tighter low: one `tighten`.
+- Short, bear signal quality, tighter high: one `tighten`.
+- Quality fails: `[]`.
+- A bear signal while long: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

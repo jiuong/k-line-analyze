@@ -288,9 +288,9 @@ Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-e
 
 ## Parent: Judge 封装
 
-No Linear parent. `classify*` and bar predicates stay unchanged. `scanTrade` is not changed. `measure*` only receives judges from the caller. Conflict rules: [`spec/resolve-trade-conflict.md`](spec/resolve-trade-conflict.md). Judges submit opinions. Batches 1–3 stay paused until each judge emits an opinion instead of a final action.
+No Linear parent. `classify*` and bar predicates stay unchanged. `scanTrade` is not changed. `measure*` only receives judges from the caller. Conflict rules: [`spec/resolve-trade-conflict.md`](spec/resolve-trade-conflict.md). The sixteen judges submit opinions and return an empty list when they have nothing to add.
 
-Order: batch 0 resolution, then paused batches 1–3. Tasks inside a batch do not depend on each other.
+Order: batch 0 resolution, then batches 1–3. Tasks inside a batch do not depend on each other.
 
 | ID | Task | Status | Notes |
 |----|------|--------|-------|
@@ -298,25 +298,25 @@ Order: batch 0 resolution, then paused batches 1–3. Tasks inside a batch do no
 | impl-resolve-trade-conflict | Resolve synthetic opinions into `TradeAction[]` | done | `src/strategy/resolveTradeConflict.ts`. Does not read bars or call `classify*` |
 | util-cycle-snapshot | Form and edge location of the last bar | done | `src/strategy/cycleSnapshot.ts`. Existing classifiers only. Edge band `0.25` |
 | util-reversal-sequence | Four reversal steps on the closed prefix | done | `src/strategy/reversalSequence.ts`. A new with-trend extreme clears all four |
-| spec-trade-judge | Judges return opinions; `TradeManageBar.position` | done | `docs/spec/trade-judge.md`. `position` copies `basis`, `signalTime`, `signalPrice`, `range` from `SetupCandidate`. No concrete `judge*` |
-| util-judge-context | Relation, same position, decisive bar, tighter stop | done | `src/strategy/judgeContext.ts`. `with` / `against`. All three identity fields must match. No `classify*` |
+| spec-trade-judge | Judges return opinions; `TradeManageBar.position` | done | `docs/spec/trade-judge.md`. Concrete judges are `docs/spec/judge-*.md` |
+| util-judge-context | Relation, same position, decisive bar, tighter stop | done | `src/strategy/judgeContext.ts`. Also `entrySetup` and `isJudgedBar`. No `classify*` |
 | wire-opinion-manager | Assemble snapshot, steps, and resolution | done | `assembleTradeManager` collects opinions. `scanTrade` still does not call the manager |
-| impl-judge-trend-bar | Trail or exit on one trend bar | paused | `isBullTrendBar` / `isBearTrendBar`. `with` tightens. `against` exits only when the close is in the adverse third |
-| impl-judge-signal-bar | Trail or rest an exit on signal-bar quality | paused | `signalBarFacts` only. Does not call `classifySignalBar`. Against-position exit is an order beyond the bar |
-| impl-judge-inside-bar | Tighten to the mother bar | paused | `isInsideBar`. Stop moves only when the mother bar's adverse side is tighter |
-| impl-judge-outside-bar | Exit on an outside bar that closes against the position | paused | `isOutsideBar`. A with-trend outside bar does not loosen the stop |
-| impl-judge-doji | Partial exit on a doji while in profit | paused | `isDoji`. Does not add a second exit when this bar already has one |
-| impl-judge-extreme-retest | Trail to a with-trend inside retest | paused | `classifyExtremeRetest`. `against` does nothing. A retest whose decisive bar is already past does not act again |
-| impl-judge-trendline-break | Tighten after a countertrend line break | paused | `classifyTrendlineBreak`. `against` adjusts the stop. Does not flatten |
-| impl-judge-climax | Partial exit on three consecutive trend bars | paused | Bar path only. The doubled-leg path is not a judge |
-| impl-judge-reversal-signal | Exit on a three-bar reversal against the position | paused | `classifyReversalSignal`. Acts on K3. `with` does nothing |
-| impl-judge-second-entry | Add on a with-trend second entry | paused | `classifySecondEntry`. `against` does not flatten |
-| impl-judge-failed-breakout | Exit a breakout when that breakout fails | paused | Same position only. `against` exits. `with` on a `failed_breakout` position does not add or exit |
-| impl-judge-breakout-pullback | Add or exit on the matching breakout pullback | paused | Same position only. `with` adds. `against` exits |
-| impl-judge-wedge | Exit when the matching wedge completes against the position | paused | `classifyWedge`. `with` does nothing. A different position returns the received actions |
-| impl-judge-double-top-bottom | Exit when the matching double breaks its neckline against the position | paused | `classifyDoubleTopBottom`. `with` does nothing |
-| impl-judge-micro-double | Exit when the matching micro double triggers against the position | paused | `classifyMicroDouble`. `with` does nothing |
-| impl-judge-major-trend-reversal | Exit when the matching major reversal triggers against the position | paused | `classifyMajorTrendReversal`. Line-break tighten stays on `impl-judge-trendline-break` |
+| impl-judge-trend-bar | Tighten on one with-trend bar | done | Opinion only. `with` tightens. A close in the adverse third submits nothing. `against` submits nothing |
+| impl-judge-signal-bar | Tighten on signal-bar quality | done | `signalBarFacts` only. `with` tightens. Against-position quality submits nothing |
+| impl-judge-inside-bar | Tighten to the mother bar | done | `isInsideBar`. Stop moves only when the mother bar's adverse side is tighter. Never an exit |
+| impl-judge-outside-bar | Outside bar submits nothing | done | `isOutsideBar`. Does not loosen the stop and does not exit |
+| impl-judge-doji | Partial on a doji while in profit | done | `isDoji`. One `partial` at the close. Fraction is in the judge spec |
+| impl-judge-extreme-retest | Tighten to a with-trend inside retest | done | Factory. `against` is `[]`. Decisive bar must be `state.bar` |
+| impl-judge-trendline-break | Tighten after a countertrend line break | done | Factory. `against` tightens. `with` is `[]`. Not an exit |
+| impl-judge-climax | Partial on three consecutive trend bars | done | Bar path only. `with` is `partial`. `against` is `[]` |
+| impl-judge-reversal-signal | Exit opinion on a three-bar reversal | done | `against` is an `exit` opinion. K3 alone does not flatten |
+| impl-judge-second-entry | Add on a with-trend second entry | done | Default H2/L2. `against` is `[]` |
+| impl-judge-failed-breakout | Exit opinion when the matching failure is against the position | done | Same position. `against` is an `exit` opinion. `with` on `failed_breakout` is `[]` |
+| impl-judge-breakout-pullback | Add or exit opinion on the matching pullback | done | Factory. Same position. `with` adds. `against` is an `exit` opinion |
+| impl-judge-wedge | Exit opinion when the matching wedge is against the position | done | Factory. `against` is an `exit` opinion. A different position is `[]` |
+| impl-judge-double-top-bottom | Exit opinion when the matching double breaks against the position | done | Factory. `against` is an `exit` opinion. `with` is `[]` |
+| impl-judge-micro-double | Exit opinion when the matching micro double is against the position | done | No swing argument. `against` is an `exit` opinion. `with` is `[]` |
+| impl-judge-major-trend-reversal | Exit opinion when the matching major reversal is against the position | done | Factory. `against` is an `exit` opinion. Line-break tighten stays on `impl-judge-trendline-break` |
 
 ## How to add tasks
 

@@ -1,33 +1,36 @@
 # impl-judge-second-entry
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 2 |
-| 状态 | todo |
-| 规格 | [judge-second-entry.md](../spec/judge-second-entry.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[impl-classify-second-entry](impl-classify-second-entry.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-与持仓同向、且突破 K 仍在原 major 内的二次入场，在突破 K 收盘时加仓。
+## Goal
 
-## 范围
+A with-trend second entry submits an add opinion. The opposite count does not flatten.
 
-- `src/strategy/judgeSecondEntry.ts`
-- `docs/spec/judge-second-entry.md`
-- `tests/strategy/judgeSecondEntry.test.ts`
+## Detection
 
-在 `barsThroughClose` 上调用 `classifySecondEntry`。只处理突破 K 就是 `state.bar` 的结果。默认仍是 H2/L2。
+Call `classifySecondEntry` on `barsThroughClose` with the default count, so only `high2` and `low2` are used. `high2` is up. `low2` is down. The add is submitted only on the first bar where that entry appears. That bar must be `state.bar`. The break bar can be earlier.
 
-- `with`：`add`。
-- `against`：返回收到的 `actions`。反向的 H/L 不平掉当前仓。
+The function itself is the `TradeJudge`. H1 and L1 are not adds.
 
-同一段 K 线配多单和空单。决定性 K 已经过去时不再发动作。
+## Behavior
 
-## 不做
+- `with`: one `{ role: "premise", relation: "with", act: "add", size }`. `size` is the value in `docs/spec/judge-second-entry.md`.
+- `against`: `[]`. An opposite H2 or L2 does not exit.
+- A later count is out of scope.
 
-- 不改 `classifySecondEntry`
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不核对 `position`
-- 不返回 `AnalysisResult`
+No position identity check.
+
+## Test
+
+`tests/strategy/judgeSecondEntry.test.ts`
+
+- `high2` break bar is current, long: one `add`.
+- `low2` break bar is current, short: one `add`.
+- The second entry is against the position: `[]`.
+- The same entry was already visible on the previous bar: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

@@ -148,43 +148,43 @@
 | 3 | [util-judge-context](util-judge-context.md) | done |
 | 4 | [wire-opinion-manager](wire-opinion-manager.md) | done |
 
-### 批次 1–3 暂停
+### 批次 1–3
 
-具体 `judge*` 仍不实现。恢复时每个任务单改成只提交意见：趋势 K、外包、信号 K 的逆势不得自行平仓；反转信号不能单凭 K3 平仓；楔形、双顶双底、微型双顶双底、主要趋势反转、失败突破的逆势 `exit` 只是意见。
+十六个 `judge*` 都只提交意见。没有新意见时返回 `[]`。趋势 K、外包、信号 K 的逆势不提交离场；反转信号的 `exit` 只是意见，单凭 K3 不会被决议平仓；楔形、双顶双底、微型双顶双底、主要趋势反转、失败突破的逆势 `exit` 也只是意见。
 
 ### 批次 1 单 K
 
-依赖批次 0。暂停。只读当根和前一根，调用 `barPredicates`。不核对 `position`。
+依赖批次 0。只读当根和前一根，调用 `barPredicates`。不核对 `position`。
 
 | 顺序 | 任务 | 状态 |
 |------|------|------|
-| 1 | [impl-judge-trend-bar](impl-judge-trend-bar.md) | paused |
-| 1 | [impl-judge-signal-bar](impl-judge-signal-bar.md) | paused |
-| 1 | [impl-judge-inside-bar](impl-judge-inside-bar.md) | paused |
-| 1 | [impl-judge-outside-bar](impl-judge-outside-bar.md) | paused |
-| 1 | [impl-judge-doji](impl-judge-doji.md) | paused |
+| 1 | [impl-judge-trend-bar](impl-judge-trend-bar.md) | done |
+| 1 | [impl-judge-signal-bar](impl-judge-signal-bar.md) | done |
+| 1 | [impl-judge-inside-bar](impl-judge-inside-bar.md) | done |
+| 1 | [impl-judge-outside-bar](impl-judge-outside-bar.md) | done |
+| 1 | [impl-judge-doji](impl-judge-doji.md) | done |
 
 ### 批次 2 方向型组合
 
-依赖批次 0，不依赖批次 1。暂停。在已收盘的 K 上重跑对应 `classify*`，只看 `state.direction`。
+依赖批次 0，不依赖批次 1。在已收盘的 K 上重跑对应 `classify*`，只看 `state.direction`。
 
 | 顺序 | 任务 | 状态 |
 |------|------|------|
-| 1 | [impl-judge-extreme-retest](impl-judge-extreme-retest.md) | paused |
-| 1 | [impl-judge-trendline-break](impl-judge-trendline-break.md) | paused |
-| 1 | [impl-judge-climax](impl-judge-climax.md) | paused |
-| 1 | [impl-judge-reversal-signal](impl-judge-reversal-signal.md) | paused |
-| 1 | [impl-judge-second-entry](impl-judge-second-entry.md) | paused |
+| 1 | [impl-judge-extreme-retest](impl-judge-extreme-retest.md) | done |
+| 1 | [impl-judge-trendline-break](impl-judge-trendline-break.md) | done |
+| 1 | [impl-judge-climax](impl-judge-climax.md) | done |
+| 1 | [impl-judge-reversal-signal](impl-judge-reversal-signal.md) | done |
+| 1 | [impl-judge-second-entry](impl-judge-second-entry.md) | done |
 
 ### 批次 3 身份型组合
 
-依赖批次 0。暂停。信号的 `basis`、`signalTime`、`range` 必须对上 `state.position`。
+依赖批次 0。信号的 `basis`、`signalTime`、`range` 必须对上 `state.position`。
 
 | 顺序 | 任务 | 状态 |
 |------|------|------|
-| 1 | [impl-judge-failed-breakout](impl-judge-failed-breakout.md) | paused |
-| 1 | [impl-judge-breakout-pullback](impl-judge-breakout-pullback.md) | paused |
-| 1 | [impl-judge-wedge](impl-judge-wedge.md) | paused |
-| 1 | [impl-judge-double-top-bottom](impl-judge-double-top-bottom.md) | paused |
-| 1 | [impl-judge-micro-double](impl-judge-micro-double.md) | paused |
-| 1 | [impl-judge-major-trend-reversal](impl-judge-major-trend-reversal.md) | paused |
+| 1 | [impl-judge-failed-breakout](impl-judge-failed-breakout.md) | done |
+| 1 | [impl-judge-breakout-pullback](impl-judge-breakout-pullback.md) | done |
+| 1 | [impl-judge-wedge](impl-judge-wedge.md) | done |
+| 1 | [impl-judge-double-top-bottom](impl-judge-double-top-bottom.md) | done |
+| 1 | [impl-judge-micro-double](impl-judge-micro-double.md) | done |
+| 1 | [impl-judge-major-trend-reversal](impl-judge-major-trend-reversal.md) | done |

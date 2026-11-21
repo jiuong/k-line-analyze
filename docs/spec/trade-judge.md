@@ -27,15 +27,17 @@ type TradeJudge = (state: TradeManageBar) => readonly TradeOpinion[];
 | 函数 | 规则 |
 |------|------|
 | `opinionRelation` | 信号方向与 `state.direction` 相同为 `with`，相反为 `against` |
+| `entrySetup` | 用结果名、`Entry` 时间和 `range` 组成身份。没有 `Entry` 就不是一笔 |
 | `samePosition` | `basis`、`signalTime`、`range` 都一致才是同一笔。缺 `end` 与有 `end` 不是同一笔 |
 | `isDecisiveBar` | 决定性 K 的开盘时间等于 `state.bar` 才允许发意见 |
+| `isJudgedBar` | `state.bar` 必须是 `barsThroughClose` 的最后一根 |
 | `isTighterStop` | 多单新止损必须更高，空单必须更低。非有限价格不是更紧 |
 
 非法方向抛 `TypeError`。
 
 ## 不做
 
-- 不写具体 `judge*`
+- 具体 `judge*` 各自写在 `docs/spec/judge-*.md`
 - 不改 `scanTrade`
 - 不返回 `AnalysisResult`
 - 不按历史准确率给 judge 加权

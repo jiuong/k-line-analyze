@@ -1,32 +1,37 @@
 # impl-judge-wedge
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 3 |
-| 状态 | todo |
-| 规格 | [judge-wedge.md](../spec/judge-wedge.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[impl-classify-wedge](impl-classify-wedge.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-同一笔楔形在收盘反向穿过第三段起点、且与持仓相反时离场。
+## Goal
 
-## 范围
+A wedge that matches the open position submits an exit opinion when it completes against that position.
 
-- `src/strategy/judgeWedge.ts`
-- `docs/spec/judge-wedge.md`
-- `tests/strategy/judgeWedge.test.ts`
+## Shape
 
-在 `barsThroughClose` 上调用 `classifyWedge`。决定性 K 必须是 `state.bar`。`basis`、`signalTime`、`range` 必须对上 `state.position`。对不上时返回收到的 `actions`。
+`judgeWedge(swingSpan?)` returns a `TradeJudge`. Omitted `swingSpan` is `2`.
 
-- `against`：`exit`。
-- `with`：返回收到的 `actions`。
+## Detection
 
-同一段 K 线配多单和空单，再配一个 `position` 对不上的 `state`。
+Call `classifyWedge` on `barsThroughClose`. `wedge_top` is down. `wedge_bottom` is up. The decisive bar is the `Entry` level, and it must be `state.bar`. A wedge that has not broken yet has no `Entry` and submits nothing.
 
-## 不做
+`samePosition` must match. `signalTime` is the `Entry` time. Otherwise `[]`.
 
-- 不改 `classifyWedge`
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不返回 `AnalysisResult`
+## Behavior
+
+- `against`: one `{ role: "premise", relation: "against", act: "exit" }`.
+- `with`: `[]`.
+
+## Test
+
+`tests/strategy/judgeWedge.test.ts`
+
+- Matching position, wedge against it, Entry is current: one `exit` opinion.
+- Matching position, wedge with it: `[]`.
+- A different position: `[]`.
+- Entry is not the current bar: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

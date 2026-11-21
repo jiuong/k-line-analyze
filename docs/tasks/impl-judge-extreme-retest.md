@@ -1,33 +1,40 @@
 # impl-judge-extreme-retest
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 2 |
-| 状态 | todo |
-| 规格 | [judge-extreme-retest.md](../spec/judge-extreme-retest.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[impl-classify-extreme-retest](impl-classify-extreme-retest.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-顺向的更高低或更低高在确认 K 收盘时，把止损收到再测价外侧。
+## Goal
 
-## 范围
+A with-trend retest inside the prior extreme submits a premise tighten. `against` submits nothing.
 
-- `src/strategy/judgeExtremeRetest.ts`
-- `docs/spec/judge-extreme-retest.md`
-- `tests/strategy/judgeExtremeRetest.test.ts`
+## Shape
 
-在 `barsThroughClose` 上调用 `classifyExtremeRetest`。只处理决定性 K 就是 `state.bar` 的结果。确认滞后 `swingSpan`，止损价用再测价。
+`judgeExtremeRetest(swingSpan?)` returns a `TradeJudge`. Omitted `swingSpan` is `2`, the same default as `classifyExtremeRetest`.
 
-- `with`：`adjust` 止损到再测价外侧，且必须更紧。保留已有目标。
-- `against`：返回收到的 `actions`。
+## Detection
 
-同一段 K 线配多单和空单。决定性 K 已经过去时不再发动作。
+Call `classifyExtremeRetest` on `barsThroughClose`. Do not reimplement the two-push rule.
 
-## 不做
+`higher_low` is an up signal. `lower_high` is a down signal. The swing is confirmed on a later bar, so the opinion is submitted only on the first bar where that retest appears. That bar must be `state.bar`.
 
-- 不改 `classifyExtremeRetest`
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不核对 `position`
-- 不返回 `AnalysisResult`
+## Behavior
+
+- `with`, and `stopBeyond` the retest price is tighter: one `{ role: "premise", relation: "with", act: "tighten", stop }`.
+- `against`: `[]`.
+- The same retest was already visible on the previous bar: `[]`.
+
+No position identity check. `swingSpan` only changes which bars count as swings.
+
+## Test
+
+`tests/strategy/judgeExtremeRetest.test.ts`
+
+- Long, `higher_low`, decisive bar is current, tighter stop: one `tighten`.
+- Short, `lower_high`, same: one `tighten`.
+- The retest is against the position: `[]`.
+- The decisive bar is not `state.bar`: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

@@ -16,11 +16,13 @@
 - `src/strategy/judgeContext.ts`
 - `tests/strategy/judgeContext.test.ts`
 
-四个函数：
+共用函数：
 
 - 信号方向与 `state.direction` 相同为 `with`，相反为 `against`
+- 结果名、`Entry` 时间和 `range` 组成一笔身份；没有 `Entry` 就不是
 - `basis`、`signalTime`、`range` 都与 `state.position` 一致才算同一笔单
-- 决定性 K 的开盘时间等于 `state.bar` 才允许发动作
+- 决定性 K 的开盘时间等于 `state.bar` 才允许发意见
+- `state.bar` 必须是 `barsThroughClose` 的最后一根
 - 多单新止损必须更高，空单新止损必须更低；否则视为没有收紧
 
 ## 不做

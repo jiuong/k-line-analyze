@@ -1,29 +1,31 @@
 # impl-judge-outside-bar
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 1 |
-| 状态 | todo |
-| 规格 | [judge-outside-bar.md](../spec/judge-outside-bar.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[util-bar-predicates](util-bar-predicates.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-外包 K 的收盘方向与持仓相反时离场。顺向外包不移动止损。
+## Goal
 
-## 范围
+An outside bar does not loosen the stop and does not flatten. The judge submits nothing.
 
-- `src/strategy/judgeOutsideBar.ts`
-- `docs/spec/judge-outside-bar.md`
-- `tests/strategy/judgeOutsideBar.test.ts`
+## Detection
 
-调用 `isOutsideBar`。方向看这根 K 的收盘。`against` 为 `exit`。`with` 返回收到的 `actions`，避免把止损放得更远。
+Call `isOutsideBar` with `state.bar` and the previous bar in `barsThroughClose`. Direction of the close is not used.
 
-同一根外包 K，多单和空单各测一次。
+## Behavior
 
-## 不做
+The result is always `[]`. A with-trend outside bar does not move the stop. An against close is not an exit. That exit belongs to a premise judge, and only as an opinion.
 
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不核对 `position`
-- 不返回 `AnalysisResult`
+No position identity check.
+
+## Test
+
+`tests/strategy/judgeOutsideBar.test.ts`
+
+- Outside bar closing down while long: `[]`.
+- Outside bar closing up while short: `[]`.
+- Not an outside bar: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

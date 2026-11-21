@@ -1,32 +1,35 @@
 # impl-judge-micro-double
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 3 |
-| 状态 | todo |
-| 规格 | [judge-micro-double.md](../spec/judge-micro-double.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[impl-classify-micro-double](impl-classify-micro-double.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-同一笔微型双顶或双底在收盘穿过对侧极值、且与持仓相反时离场。
+## Goal
 
-## 范围
+A micro double that matches the open position submits an exit opinion when it triggers against that position.
 
-- `src/strategy/judgeMicroDouble.ts`
-- `docs/spec/judge-micro-double.md`
-- `tests/strategy/judgeMicroDouble.test.ts`
+## Detection
 
-在 `barsThroughClose` 上调用 `classifyMicroDouble`。决定性 K 必须是 `state.bar`。不看摆动。`basis`、`signalTime`、`range` 必须对上 `state.position`。对不上时返回收到的 `actions`。
+Call `classifyMicroDouble` on `barsThroughClose`. Do not pass a swing span. `micro_double_top` is down. `micro_double_bottom` is up. The decisive bar is the `Entry` level, and it must be `state.bar`.
 
-- `against`：`exit`。
-- `with`：返回收到的 `actions`。
+`samePosition` must match. `signalTime` is the `Entry` time. Otherwise `[]`.
 
-同一段 K 线配多单和空单，再配一个 `position` 对不上的 `state`。
+The function itself is the `TradeJudge`.
 
-## 不做
+## Behavior
 
-- 不改 `classifyMicroDouble`
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不返回 `AnalysisResult`
+- `against`: one `{ role: "premise", relation: "against", act: "exit" }`.
+- `with`: `[]`.
+
+## Test
+
+`tests/strategy/judgeMicroDouble.test.ts`
+
+- Matching long, micro double top Entry is current: one `exit` opinion.
+- Matching short, micro double bottom Entry is current: one `exit` opinion.
+- The micro double agrees with the position: `[]`.
+- A different position, or Entry is not current: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

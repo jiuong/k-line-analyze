@@ -1,29 +1,34 @@
 # impl-judge-doji
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 1 |
-| 状态 | todo |
-| 规格 | [judge-doji.md](../spec/judge-doji.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[util-bar-predicates](util-bar-predicates.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-持仓已有浮盈时，十字星收盘部分离场。不把止损收到十字的高点或低点之外。
+## Goal
 
-## 范围
+A doji while the position is in profit submits one partial. It does not read the action list.
 
-- `src/strategy/judgeDoji.ts`
-- `docs/spec/judge-doji.md`
-- `tests/strategy/judgeDoji.test.ts`
+## Detection
 
-调用 `isDoji`。多空共用部分 `exit`，价格为当根收盘。没有浮盈时返回收到的 `actions`。收到的列表里已经有 `exit` 时，不再加一笔。
+Call `isDoji`. In profit uses the same comparison as the assembler: a long needs `close > averageEntry`, a short needs `close < averageEntry`. Equal is not profit.
 
-同一根十字，多单和空单各测一次。另测已有 `exit`，以及尚未浮盈。
+## Behavior
 
-## 不做
+- Doji and in profit: one `{ role: "manage", relation: "with", act: "partial", fraction, price }`. `price` is the close. `fraction` is the value written in `docs/spec/judge-doji.md` before the code uses it.
+- Not a doji, or not in profit: `[]`.
+- The judge does not look for an existing exit. The resolver caps fractions.
 
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不核对 `position`
-- 不返回 `AnalysisResult`
+No position identity check. The stop is not moved past the doji.
+
+## Test
+
+`tests/strategy/judgeDoji.test.ts`
+
+- Long, doji, close above average entry: one `partial` at the close, with the spec fraction.
+- Short, doji, close below average entry: the same.
+- Close equal to average entry: `[]`.
+- Not a doji: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.

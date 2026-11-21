@@ -1,29 +1,34 @@
 # impl-judge-inside-bar
 
-| 项 | 值 |
-|----|----|
-| 优先级 | 批次 1 |
-| 状态 | todo |
-| 规格 | [judge-inside-bar.md](../spec/judge-inside-bar.md) |
-| 依赖 | [util-judge-context](util-judge-context.md)、[util-bar-predicates](util-bar-predicates.md) |
+Status: done
 
-## 目标
+Parent: Judge 封装
 
-内包 K 收盘时，只在母棒逆势一侧比当前止损更紧时，把止损收到母棒外侧。
+## Goal
 
-## 范围
+An inside bar submits a management tighten when the mother bar's adverse side is tighter.
 
-- `src/strategy/judgeInsideBar.ts`
-- `docs/spec/judge-inside-bar.md`
-- `tests/strategy/judgeInsideBar.test.ts`
+## Detection
 
-调用 `isInsideBar`。多单看母棒低点，空单看母棒高点。更松则返回收到的 `actions`。不因内包离场。
+Call `isInsideBar` with `state.bar` and the previous bar in `barsThroughClose`. No swing scan.
 
-相邻两根 K，多单和空单各测一次。另测母棒并不比当前止损更紧。
+## Behavior
 
-## 不做
+- Inside, and `stopBeyond` the mother bar is tighter: one `{ role: "manage", relation: "with", act: "tighten" }`. A long uses the mother low. A short uses the mother high.
+- Not inside, or the mother side is not tighter: `[]`.
+- Never an exit.
 
-- 不改 `scanTrade`
-- 不在 `measure*` 内部引用本函数
-- 不核对 `position`
-- 不返回 `AnalysisResult`
+No position identity check.
+
+## Test
+
+`tests/strategy/judgeInsideBar.test.ts`
+
+- Long, mother low is tighter: one `tighten`.
+- Short, mother high is tighter: one `tighten`.
+- Mother side is not tighter: `[]`.
+- Not an inside bar: `[]`.
+
+## Done when
+
+`npm run test` passes, and `npx tsc --noEmit` reports no errors in the files this task touches.
