@@ -24,6 +24,11 @@ type ScoreApiRow = {
   to: number | null;
   functionId: string;
   functionLabel: string;
+  count?: number;
+  wins?: number;
+  losses?: number;
+  open?: number;
+  unfilled?: number;
   winRate: number | null;
   avgPayoffRatio: number | null;
   expectancy: number | null;
@@ -35,6 +40,19 @@ const METRIC_LABELS: Record<ScoreMetric, string> = {
   expectancy: "数学期望",
   avgPayoffRatio: "盈亏比",
 };
+
+const COUNTS: { field: "count" | "wins" | "losses" | "open" | "unfilled"; label: string }[] = [
+  { field: "count", label: "笔数" },
+  { field: "wins", label: "胜" },
+  { field: "losses", label: "负" },
+  { field: "open", label: "持仓" },
+  { field: "unfilled", label: "未成交" },
+];
+
+type TableColumn =
+  | { kind: "sort"; key: ScoreSortKey; label: string }
+  | { kind: "count"; field: (typeof COUNTS)[number]["field"]; label: string }
+  | { kind: "error"; label: string };
 
 const DIMENSIONS: { key: ScoreSortKey; label: string }[] = [
   { key: "symbol", label: "品种" },
@@ -49,6 +67,7 @@ const timeframeSelect = document.querySelector<HTMLSelectElement>("#timeframes")
 const functionHost = document.querySelector<HTMLElement>("#functions");
 const rangeList = document.querySelector<HTMLElement>("#range-list");
 const statusEl = document.querySelector<HTMLElement>("#status");
+const bar = document.querySelector<HTMLProgressElement>("#score-bar");
 const head = document.querySelector<HTMLElement>("#score-head");
 const body = document.querySelector<HTMLElement>("#score-body");
 
@@ -64,6 +83,7 @@ if (
   !functionHost ||
   !rangeList ||
   !statusEl ||
+  !bar ||
   !head ||
   !body
 ) {
@@ -207,12 +227,22 @@ async function startJob(): Promise<void> {
     statusEl!.textContent = err instanceof Error ? err.message : String(err);
     return;
   }
-  statusEl!.textContent = "考核进行中";
-  const response = await fetch("/api/score", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(request),
-  });
+  const total = request.symbols.length
+    * request.timeframes.length
+    * request.ranges.length
+    * request.functions.length;
+  showProgress(0, total, `考核 0/${total}`);
+  let response: Response;
+  try {
+    response = await fetch("/api/score", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    });
+  } catch (err) {
+    statusEl!.textContent = err instanceof Error ? err.message : String(err);
+    return;
+  }
   const payload = (await response.json()) as { id?: string; error?: string };
   if (!response.ok || !payload.id) {
     statusEl!.textContent = payload.error ?? response.statusText;
@@ -276,9 +306,16 @@ function readRanges(): { from: number; to?: number }[] {
 }
 
 async function poll(id: string): Promise<void> {
-  const response = await fetch(`/api/score/${id}`);
+  let response: Response;
+  try {
+    response = await fetch(`/api/score/${id}`);
+  } catch (err) {
+    statusEl!.textContent = err instanceof Error ? err.message : String(err);
+    return;
+  }
   const payload = (await response.json()) as {
     status?: string;
+    total?: number;
     rows?: ScoreApiRow[];
     error?: string;
   };
@@ -288,16 +325,29 @@ async function poll(id: string): Promise<void> {
   }
   rows = (payload.rows ?? []).map(toTableRow);
   renderTable();
+  const total = payload.total && payload.total > 0 ? payload.total : rows.length;
+  const done = rows.length;
   if (payload.status === "running") {
-    statusEl!.textContent = "考核进行中";
+    const latest = rows[rows.length - 1];
+    const note = latest?.error === "no bars" ? "无 K 线 · " : "";
+    showProgress(done, total, `${note}考核 ${done}/${total}`);
     pollTimer = window.setTimeout(() => {
       void poll(id);
     }, 1000);
     return;
   }
-  statusEl!.textContent = payload.status === "error"
-    ? (payload.error ?? "考核失败")
-    : "考核完成";
+  if (payload.status === "error") {
+    showProgress(done, total, payload.error ?? "考核失败");
+    return;
+  }
+  showProgress(total, total, "考核完成");
+}
+
+function showProgress(done: number, total: number, text: string): void {
+  bar!.hidden = false;
+  bar!.max = Math.max(total, 1);
+  bar!.value = Math.min(done, bar!.max);
+  statusEl!.textContent = text;
 }
 
 function toTableRow(row: ScoreApiRow): ScoreTableRow {
@@ -306,6 +356,11 @@ function toTableRow(row: ScoreApiRow): ScoreTableRow {
     timeframe: row.timeframe,
     range: formatScoreRange(row.from, row.to),
     functionId: row.functionLabel || row.functionId,
+    count: row.count ?? 0,
+    wins: row.wins ?? 0,
+    losses: row.losses ?? 0,
+    open: row.open ?? 0,
+    unfilled: row.unfilled ?? 0,
     winRate: row.winRate,
     expectancy: row.expectancy,
     avgPayoffRatio: row.avgPayoffRatio,
@@ -315,23 +370,23 @@ function toTableRow(row: ScoreApiRow): ScoreTableRow {
 
 function renderTable(): void {
   const metrics = selectedMetrics();
-  const columns: { key: ScoreSortKey; label: string }[] = [
-    ...DIMENSIONS,
-    ...metrics.map((metric) => ({ key: metric, label: METRIC_LABELS[metric] })),
+  const columns: TableColumn[] = [
+    ...DIMENSIONS.map((column) => ({ kind: "sort" as const, key: column.key, label: column.label })),
+    ...COUNTS.map((column) => ({ kind: "count" as const, field: column.field, label: column.label })),
+    ...metrics.map((metric) => ({ kind: "sort" as const, key: metric, label: METRIC_LABELS[metric] })),
   ];
   if (rows.some((row) => row.error)) {
-    columns.push({ key: "functionId", label: "错误" });
+    columns.push({ kind: "error", label: "错误" });
   }
   const visible = sortScoreRows(rows, sortKey, sortDirection);
   const header = document.createElement("tr");
   for (const column of columns) {
-    if (column.label === "错误") {
-      const cell = document.createElement("th");
-      cell.textContent = "错误";
+    const cell = document.createElement("th");
+    if (column.kind !== "sort") {
+      cell.textContent = column.label;
       header.append(cell);
       continue;
     }
-    const cell = document.createElement("th");
     const mark = column.key === sortKey ? (sortDirection === "asc" ? " ↑" : " ↓") : "";
     cell.textContent = `${column.label}${mark}`;
     cell.addEventListener("click", () => {
@@ -361,9 +416,9 @@ function renderTable(): void {
       const tr = document.createElement("tr");
       for (const column of columns) {
         const cell = document.createElement("td");
-        cell.textContent = column.label === "错误"
-          ? (row.error ?? "")
-          : cellText(row, column.key);
+        if (column.kind === "error") cell.textContent = row.error ?? "";
+        else if (column.kind === "count") cell.textContent = String(row[column.field]);
+        else cell.textContent = cellText(row, column.key);
         tr.append(cell);
       }
       return tr;

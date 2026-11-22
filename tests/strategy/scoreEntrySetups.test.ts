@@ -55,16 +55,12 @@ describe("intervalRelation", () => {
 });
 
 describe("scoreEntrySetups", () => {
-  it("takes an entry only on the bar that prints it, then settles the later bars", () => {
+  it("takes an entry inside the window and settles the later bars", () => {
     const report = scoreEntrySetups(series(), {
       from: time(0),
       to: time(2),
       functionId: "measureSecondEntry",
-      detect: (prefix) => {
-        const last = prefix[prefix.length - 1]!;
-        if (toTimeString(last.time) !== time(0)) return [];
-        return [candidate({ entryTime: time(0) })];
-      },
+      detect: () => [candidate({ entryTime: time(0) })],
     });
     expect(report.trades).toHaveLength(1);
     expect(report.trades[0]?.outcome).toBe("win");
@@ -73,18 +69,23 @@ describe("scoreEntrySetups", () => {
     expect(report.stats.expectancy).toBe(2);
   });
 
-  it("drops a signal that appears only after later bars", () => {
+  it("keeps an entry that is named only after later bars", () => {
     const report = scoreEntrySetups(series(), {
       from: time(0),
       functionId: "measureSecondEntry",
-      detect: (prefix) => {
-        const last = prefix[prefix.length - 1]!;
-        if (toTimeString(last.time) !== time(1)) return [];
-        return [candidate({ entryTime: time(0) })];
-      },
+      detect: () => [candidate({ entryTime: time(0) })],
+    });
+    expect(report.trades).toHaveLength(1);
+    expect(report.trades[0]?.outcome).toBe("win");
+  });
+
+  it("ignores an entry before from", () => {
+    const report = scoreEntrySetups(series(), {
+      from: time(3),
+      functionId: "measureSecondEntry",
+      detect: () => [candidate({ entryTime: time(0) })],
     });
     expect(report.trades).toEqual([]);
-    expect(report.stats.winRate).toBeNull();
   });
 
   it("keeps an unfilled stop order out of the rates", () => {
@@ -92,8 +93,7 @@ describe("scoreEntrySetups", () => {
     const report = scoreEntrySetups(bars, {
       from: time(0),
       functionId: "measureSecondEntry",
-      detect: (prefix) =>
-        prefix.length === 1 ? [candidate({ entryTime: time(0) })] : [],
+      detect: () => [candidate({ entryTime: time(0) })],
     });
     expect(report.trades[0]?.outcome).toBe("unfilled");
     expect(report.stats.winRate).toBeNull();
@@ -106,15 +106,13 @@ describe("scoreEntrySetups", () => {
       from: time(0),
       to: time(1),
       functionId: "measureSecondEntry",
-      detect: (prefix) =>
-        prefix.length === 1 ? [candidate({ entryTime: time(0) })] : [],
+      detect: () => [candidate({ entryTime: time(0) })],
     });
     const win = scoreEntrySetups(series(), {
       from: time(0),
       to: time(2),
       functionId: "measureSecondEntry",
-      detect: (prefix) =>
-        prefix.length === 1 ? [candidate({ entryTime: time(0) })] : [],
+      detect: () => [candidate({ entryTime: time(0) })],
     });
     expect(open.trades[0]?.outcome).toBe("open");
     expect(open.stats.winRate).toBeNull();
@@ -122,23 +120,20 @@ describe("scoreEntrySetups", () => {
   });
 
   it("blocks a nested span unless nested overlap is allowed", () => {
-    const detect = (prefix: readonly Bar[]) => {
-      if (prefix.length !== 1) return [];
-      return [
-        candidate({
-          entryTime: time(0),
-          entry: 10,
-          range: { start: time(0), end: time(4) },
-        }),
-        candidate({
-          entryTime: time(0),
-          entry: 11,
-          stop: 9,
-          target: 15,
-          range: { start: time(1), end: time(2) },
-        }),
-      ];
-    };
+    const detect = () => [
+      candidate({
+        entryTime: time(0),
+        entry: 10,
+        range: { start: time(0), end: time(4) },
+      }),
+      candidate({
+        entryTime: time(0),
+        entry: 11,
+        stop: 9,
+        target: 15,
+        range: { start: time(1), end: time(2) },
+      }),
+    ];
     const blocked = scoreEntrySetups([bar(0, 11, 9), bar(1, 11, 9)], {
       from: time(0),
       functionId: "measureSecondEntry",
@@ -159,25 +154,19 @@ describe("scoreEntrySetups", () => {
     const report = scoreEntrySetups(series(), {
       from: time(0),
       functionId: "measureSecondEntry",
-      detect: (prefix) => {
-        const last = toTimeString(prefix[prefix.length - 1]!.time);
-        if (last === time(0)) {
-          return [candidate({
-            entryTime: time(0),
-            range: { start: time(0), end: time(0) },
-          })];
-        }
-        if (last === time(3)) {
-          return [candidate({
-            entryTime: time(3),
-            entry: 11,
-            stop: 9,
-            target: 16,
-            range: { start: time(3), end: time(3) },
-          })];
-        }
-        return [];
-      },
+      detect: () => [
+        candidate({
+          entryTime: time(0),
+          range: { start: time(0), end: time(0) },
+        }),
+        candidate({
+          entryTime: time(3),
+          entry: 11,
+          stop: 9,
+          target: 16,
+          range: { start: time(3), end: time(3) },
+        }),
+      ],
     });
     expect(report.skipped).toBe(0);
     expect(report.trades).toHaveLength(2);
@@ -195,24 +184,18 @@ describe("scoreEntrySetups", () => {
     const report = scoreEntrySetups(bars, {
       from: time(0),
       functionId: "measureSecondEntry",
-      detect: (prefix) => {
-        const last = toTimeString(prefix[prefix.length - 1]!.time);
-        if (last === time(0)) {
-          return [candidate({
-            entryTime: time(0),
-            target: 20,
-            range: { start: time(0), end: time(0) },
-          })];
-        }
-        if (last === time(3)) {
-          return [candidate({
-            entryTime: time(3),
-            target: 20,
-            range: { start: time(3), end: time(3) },
-          })];
-        }
-        return [];
-      },
+      detect: () => [
+        candidate({
+          entryTime: time(0),
+          target: 20,
+          range: { start: time(0), end: time(0) },
+        }),
+        candidate({
+          entryTime: time(3),
+          target: 20,
+          range: { start: time(3), end: time(3) },
+        }),
+      ],
     });
     expect(report.trades.map((trade) => trade.outcome)).toEqual(["loss", "loss"]);
     expect(report.stats.winRate).toBe(0);

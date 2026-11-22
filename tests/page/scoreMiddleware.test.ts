@@ -18,6 +18,7 @@ function mockRes() {
         error?: string;
         status?: string;
         rows?: { symbol: string }[];
+        total?: number;
       };
     },
   };
@@ -75,6 +76,11 @@ describe("handleScoreHttp", () => {
         winRate: 0.5,
         avgPayoffRatio: 2,
         expectancy: 0,
+        count: 1,
+        wins: 1,
+        losses: 0,
+        open: 0,
+        unfilled: 0,
       });
       job.status = "done";
     };
@@ -96,6 +102,7 @@ describe("handleScoreHttp", () => {
     );
     expect(fetched.statusCode).toBe(200);
     expect(fetched.json().status).toBe("done");
+    expect(fetched.json().total).toBe(1);
     expect(fetched.json().rows?.[0]?.symbol).toBe("EURUSD");
   });
 

@@ -9,6 +9,11 @@ function row(partial: Partial<ScoreTableRow> & Pick<ScoreTableRow, "symbol">): S
     winRate: 0.5,
     expectancy: 0.2,
     avgPayoffRatio: 1.5,
+    count: 1,
+    wins: 1,
+    losses: 0,
+    open: 0,
+    unfilled: 0,
     ...partial,
   };
 }

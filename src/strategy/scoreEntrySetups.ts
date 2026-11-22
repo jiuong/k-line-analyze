@@ -24,7 +24,7 @@ import {
 } from "../utils/setupMeasure.js";
 import { attachTradeJudges } from "./tradeManage.js";
 import { setupInOrder } from "../utils/setupPrices.js";
-import { toTimeString, toUnixSeconds } from "../utils/time.js";
+import { toUnixSeconds } from "../utils/time.js";
 import type { TakeProfitName } from "../utils/takeProfit.js";
 import {
   assertScoreTarget,
@@ -126,8 +126,8 @@ export function detectScoreSetups(
 }
 
 /**
- * Walk closed bars from `from` through `to`. A setup is taken only when its
- * entry bar is the last bar of the prefix. Later bars settle the stop order.
+ * Classify the bars through `to` once. An entry inside `[from, to]` is kept
+ * and settled on that same window. Bars before `from` stay structure only.
  */
 export function scoreEntrySetups(
   bars: readonly Bar[],
@@ -167,32 +167,38 @@ export function scoreEntrySetups(
   const invalid: InvalidSignal[] = [];
   const seen = new Set<string>();
   let skipped = 0;
+  const ranked: { candidate: SetupCandidate; order: number; entryUnix: number }[] = [];
+  const found = detect(window);
+  for (let order = 0; order < found.length; order += 1) {
+    const candidate = found[order]!;
+    const entryUnix = toUnixSeconds(candidate.entryTime);
+    if (entryUnix < fromUnix || entryUnix > toUnix) continue;
+    ranked.push({ candidate, order, entryUnix });
+  }
+  ranked.sort((left, right) => left.entryUnix - right.entryUnix || left.order - right.order);
 
-  for (let index = startIndex; index <= endIndex; index += 1) {
-    const prefix = window.slice(0, index + 1);
-    retainLive(live, prefix);
-    const now = toTimeString(window[index]!.time);
-    for (const candidate of detect(prefix)) {
-      if (candidate.entryTime !== now) continue;
-      const key = signalKey(candidate);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (!setupInOrder(candidate.direction, candidate.entry, candidate.stop, candidate.target)) {
-        invalid.push(invalidFrom(candidate));
-        continue;
-      }
-      const span = patternSpan(candidate, window[index]!.time);
-      const blocked = live.some(
-        (item) => !relationAllowed(intervalRelation(span, item.span), overlap),
-      );
-      if (blocked) {
-        skipped += 1;
-        continue;
-      }
-      const booked: LiveTrade = { candidate, span };
-      live.push(booked);
-      accepted.push(candidate);
+  for (const item of ranked) {
+    const entryIndex = lastAtOrBefore(window, item.entryUnix);
+    if (entryIndex < 0) continue;
+    retainLive(live, window.slice(0, entryIndex + 1));
+    const candidate = item.candidate;
+    const key = signalKey(candidate);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!setupInOrder(candidate.direction, candidate.entry, candidate.stop, candidate.target)) {
+      invalid.push(invalidFrom(candidate));
+      continue;
     }
+    const span = patternSpan(candidate, item.entryUnix);
+    const blocked = live.some(
+      (open) => !relationAllowed(intervalRelation(span, open.span), overlap),
+    );
+    if (blocked) {
+      skipped += 1;
+      continue;
+    }
+    live.push({ candidate, span });
+    accepted.push(candidate);
   }
 
   const trades: SetupTrade[] = [];

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { sendJson } from "./sendJson.js";
-import { parseScoreRequest, type ScoreJobRequest } from "./scoreJob.js";
+import { parseScoreRequest, scoreJobTotal, type ScoreJobRequest } from "./scoreJob.js";
 import {
   createScoreJob,
   getScoreJob,
@@ -31,6 +31,7 @@ export async function handleScoreHttp(
     try {
       const request = parseScoreRequest(JSON.parse(await readBody(req)) as unknown);
       const job = createScoreJob();
+      job.total = scoreJobTotal(request);
       launch(request, job);
       sendJson(res, 202, { id: job.id });
     } catch (err) {
@@ -57,6 +58,7 @@ export async function handleScoreHttp(
   sendJson(res, 200, {
     id: job.id,
     status: job.status,
+    total: job.total,
     rows: job.rows,
     ...(job.error !== undefined ? { error: job.error } : {}),
   });

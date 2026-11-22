@@ -5,6 +5,7 @@ import {
   SCORE_WARMUP_BARS,
   iterateScoreRows,
   parseScoreRequest,
+  scoreJobTotal,
 } from "../../src/page/scoreJob.js";
 import type { ScoreReport } from "../../src/strategy/scoreEntrySetups.js";
 
@@ -41,6 +42,10 @@ function report(): ScoreReport {
 }
 
 describe("parseScoreRequest", () => {
+  it("counts one row for every symbol, timeframe, range, and function", () => {
+    expect(scoreJobTotal(request())).toBe(2);
+  });
+
   it("rejects an unknown function and a reversed range", () => {
     expect(() => parseScoreRequest({ ...request(), functions: [{ id: "nope" }] })).toThrow(
       /unknown function/,
@@ -132,18 +137,21 @@ describe("iterateScoreRows", () => {
     expect(score).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a load failure on that row", async () => {
+  it("stops after the first thrown load and still continues past an empty load", async () => {
+    const load = vi.fn(async (params: { symbol: string }) => {
+      if (params.symbol === "EURUSD") return [] as Bar[];
+      throw new Error("mt5 down");
+    });
     const rows = [];
-    for await (const row of iterateScoreRows(request(), {
-      load: async () => {
-        throw new Error("mt5 down");
-      },
-    })) {
-      rows.push(row);
-    }
-    expect(rows[0]?.error).toBe("mt5 down");
-    expect(rows[0]?.winRate).toBeNull();
-    expect(rows[1]?.error).toBe("mt5 down");
+    await expect(async () => {
+      for await (const row of iterateScoreRows(request(), { load })) {
+        rows.push(row);
+      }
+    }).rejects.toThrow(/mt5 down/);
+    expect(rows.map((row) => row.error)).toEqual(["no bars", "mt5 down"]);
+    expect(rows[1]?.winRate).toBeNull();
+    expect(rows[1]?.count).toBe(0);
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it("reports an empty load without calling the scorer", async () => {

@@ -1,6 +1,6 @@
 # scoreEntrySetups
 
-Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`, `ui-score-judges`.
+Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`, `ui-score-judges`, `score-progress`.
 
 考核每个入场测量函数自己的信号。函数之间各算各的。不拉行情，也不在评分页画 K 线。
 
@@ -30,7 +30,7 @@ function scoreEntrySetups(
 
 ## 因果
 
-每一步只把截至当前已收盘 K 的前缀交给分类器。`Entry.time` 必须等于这根 K，才考虑下单。入场时间更早、却要等后面的 K 才出现的信号丢掉。同一 `basis + direction + entryTime + entry` 只处理一次。
+每个考核格只把截止 `to` 的 K 交给分类器一次。`Entry.time` 落在 `from` 到 `to` 里的候选都收下，按入场时间排序后再套重叠规则。入场更早、要等后面的 K 才被认出来的信号也收下，因为摆动确认本来就在突破根之后。同一 `basis + direction + entryTime + entry` 只处理一次。`from` 之前的 K 只作结构，不发单。
 
 成交沿用 `resolveTradeResult`：信号 K 的下一根起，先碰到 `Entry` 才成交；先碰到止损为未成交。同一根先看止损。`to` 之后的 K 不参与。
 
@@ -74,11 +74,11 @@ function scoreEntrySetups(
 
 ## 后台与页面
 
-`POST /api/score` 校验配置并返回 `{ id }`。计算在 `worker_threads` 里，避免堵住 `GET /api/bars`。`GET /api/score/:id` 返回 `running` / `done` / `error` 和已经算完的行。
+`POST /api/score` 校验配置并返回 `{ id }`。计算在 `worker_threads` 里，避免堵住 `GET /api/bars`。`GET /api/score/:id` 返回 `running` / `done` / `error`、`total` 和已经算完的行。加载或计算抛错时，该行写下 `error`，任务立刻标成 `error`，后面的组合不再算。没有 K 线仍只记在该行，任务继续。Worker 退出时若还在 `running`，错误是「考核中断」。
 
-每一行是品种 + 周期 + 时间段 + 分析函数。加载时在 `from` 之前多取 300 根作为结构（`SCORE_WARMUP_BARS`）。某一格失败只写在该行的 `error` 上。
+每一行是品种 + 周期 + 时间段 + 分析函数，并带笔数、胜、负、持仓、未成交和三项比率。加载时在 `from` 之前多取 300 根作为结构（`SCORE_WARMUP_BARS`）。
 
-页面是 [`web/score.html`](../../web/score.html)。复盘页不改画法，只加一个到评分页的链接。顶部是品种、周期和可增删的时间段。颈部是三个重叠勾选、分析函数勾选，以及勾选后才展开的子项：有档位的函数各自选 `TP1` / `TP2` / `TP3`，Second entry 另有上述 9 个 judge，默认全选。胜率、数学期望、盈亏比的列开关也在颈部。肩部是开始考核。剩下的高度是结果表，只滚动表体，列头固定并可排序；数值空值在两种方向里都排在末尾。
+页面是 [`web/score.html`](../../web/score.html)。复盘页不改画法，只加一个到评分页的链接。顶部是品种、周期和可增删的时间段。颈部是三个重叠勾选、分析函数勾选，以及勾选后才展开的子项：有档位的函数各自选 `TP1` / `TP2` / `TP3`，Second entry 另有上述 9 个 judge，默认全选。胜率、数学期望、盈亏比的列开关也在颈部。肩部是开始考核、进度条和状态栏。进行中显示 `考核 3/12`。请求失败或任务 `error` 时停止轮询并写出错误。剩下的高度是结果表，只滚动表体，列头固定并可排序；数值空值在两种方向里都排在末尾。笔数、胜、负、持仓、未成交始终显示。没有已决交易时三项比率是 `—`。
 
 ## 错误
 
@@ -89,4 +89,5 @@ function scoreEntrySetups(
 | 未知函数，或单目标函数带了止盈档 | `TypeError` |
 | 未知 judge、重复 judge，或非 Second entry 带了 `judges` | HTTP 400 |
 | 任务体缺字段、时间段反了、未知周期 | HTTP 400 |
-| 某一组合没有 K 或加载失败 | 该行 `error`，其余继续 |
+| 某一组合没有 K | 该行 `error: no bars`，其余继续 |
+| 某一组合加载或计算抛错 | 该行 `error`，任务停止 |

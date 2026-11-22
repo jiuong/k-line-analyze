@@ -14,6 +14,11 @@ export type ScoreTableRow = {
   winRate: number | null;
   expectancy: number | null;
   avgPayoffRatio: number | null;
+  count: number;
+  wins: number;
+  losses: number;
+  open: number;
+  unfilled: number;
   error?: string;
 };
 

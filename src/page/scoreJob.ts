@@ -41,6 +41,11 @@ export type ScoreRow = {
   to: number | null;
   functionId: ScoreFunctionId;
   functionLabel: string;
+  count: number;
+  wins: number;
+  losses: number;
+  open: number;
+  unfilled: number;
   winRate: number | null;
   avgPayoffRatio: number | null;
   expectancy: number | null;
@@ -73,7 +78,19 @@ export function parseScoreRequest(body: unknown): ScoreJobRequest {
   };
 }
 
-/** One row per symbol, timeframe, range, and function. A failed cell stays on its own row. */
+/** How many result rows this request will produce if every cell finishes. */
+export function scoreJobTotal(request: ScoreJobRequest): number {
+  return request.symbols.length
+    * request.timeframes.length
+    * request.ranges.length
+    * request.functions.length;
+}
+
+/**
+ * One row per symbol, timeframe, range, and function.
+ * A thrown cell is yielded, then the error is rethrown so later cells do not run.
+ * An empty load stays on its row and the job continues.
+ */
 export async function* iterateScoreRows(
   request: ScoreJobRequest,
   deps: { load?: ScoreLoader; score?: ScoreRunner } = {},
@@ -84,7 +101,22 @@ export async function* iterateScoreRows(
     for (const timeframe of request.timeframes) {
       for (const range of request.ranges) {
         for (const fn of request.functions) {
-          yield await scoreCell(symbol, timeframe, range, fn, request.overlap, load, score);
+          try {
+            yield await scoreCell(symbol, timeframe, range, fn, request.overlap, load, score);
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            yield {
+              symbol,
+              timeframe,
+              from: range.from,
+              to: range.to ?? null,
+              functionId: fn.id,
+              functionLabel: scoreFunctionById(fn.id).label,
+              ...emptyMetrics(),
+              error: message,
+            };
+            throw err;
+          }
         }
       }
     }
@@ -109,42 +141,51 @@ async function scoreCell(
     functionId: fn.id,
     functionLabel: label,
   };
-  try {
-    const warmup = SCORE_WARMUP_BARS * timeframeSeconds(timeframe);
-    const bars = await load({
-      symbol,
-      timeframe,
-      from: Math.max(0, range.from - warmup),
-      ...(range.to !== undefined ? { to: range.to } : {}),
-    });
-    if (bars.length === 0) {
-      return { ...base, ...emptyMetrics(), error: "no bars" };
-    }
-    const report = score(bars, {
-      from: range.from,
-      to: range.to,
-      functionId: fn.id,
-      target: fn.target,
-      overlap,
-      ...(fn.judges !== undefined ? { judges: fn.judges } : {}),
-    });
-    return {
-      ...base,
-      winRate: report.stats.winRate,
-      avgPayoffRatio: report.stats.avgPayoffRatio,
-      expectancy: report.stats.expectancy,
-    };
-  } catch (err) {
-    return {
-      ...base,
-      ...emptyMetrics(),
-      error: err instanceof Error ? err.message : String(err),
-    };
+  const warmup = SCORE_WARMUP_BARS * timeframeSeconds(timeframe);
+  const bars = await load({
+    symbol,
+    timeframe,
+    from: Math.max(0, range.from - warmup),
+    ...(range.to !== undefined ? { to: range.to } : {}),
+  });
+  if (bars.length === 0) {
+    return { ...base, ...emptyMetrics(), error: "no bars" };
   }
+  const report = score(bars, {
+    from: range.from,
+    to: range.to,
+    functionId: fn.id,
+    target: fn.target,
+    overlap,
+    ...(fn.judges !== undefined ? { judges: fn.judges } : {}),
+  });
+  return {
+    ...base,
+    count: report.stats.count,
+    wins: report.stats.wins,
+    losses: report.stats.losses,
+    open: report.stats.open,
+    unfilled: report.stats.unfilled,
+    winRate: report.stats.winRate,
+    avgPayoffRatio: report.stats.avgPayoffRatio,
+    expectancy: report.stats.expectancy,
+  };
 }
 
-function emptyMetrics(): Pick<ScoreRow, "winRate" | "avgPayoffRatio" | "expectancy"> {
-  return { winRate: null, avgPayoffRatio: null, expectancy: null };
+function emptyMetrics(): Pick<
+  ScoreRow,
+  "count" | "wins" | "losses" | "open" | "unfilled" | "winRate" | "avgPayoffRatio" | "expectancy"
+> {
+  return {
+    count: 0,
+    wins: 0,
+    losses: 0,
+    open: 0,
+    unfilled: 0,
+    winRate: null,
+    avgPayoffRatio: null,
+    expectancy: null,
+  };
 }
 
 function parseSymbols(value: unknown): string[] {
