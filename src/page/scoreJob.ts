@@ -24,6 +24,8 @@ export type ScoreJobFunction = {
   target?: TakeProfitName;
   /** Second entry only. Omit to keep the nine default judges. */
   judges?: ScoreJudgeId[];
+  /** Second entry only. Omit for the second with-trend break. */
+  entryCount?: number;
 };
 
 export type ScoreJobRequest = {
@@ -63,6 +65,7 @@ export type ScoreRunner = (
     target?: TakeProfitName;
     overlap: PatternOverlap;
     judges?: readonly ScoreJudgeId[];
+    entryCount?: number;
   },
 ) => ScoreReport;
 
@@ -158,6 +161,7 @@ async function scoreCell(
     target: fn.target,
     overlap,
     ...(fn.judges !== undefined ? { judges: fn.judges } : {}),
+    ...(fn.entryCount !== undefined ? { entryCount: fn.entryCount } : {}),
   });
   return {
     ...base,
@@ -247,12 +251,25 @@ function parseFunctions(value: unknown): ScoreJobFunction[] {
       target = record.target;
     }
     const judges = parseJudges(record.id, record.judges);
+    const entryCount = parseEntryCount(record.id, record.entryCount);
     return {
       id: record.id,
       ...(target !== undefined ? { target } : {}),
       ...(judges !== undefined ? { judges } : {}),
+      ...(entryCount !== undefined ? { entryCount } : {}),
     };
   });
+}
+
+function parseEntryCount(id: ScoreFunctionId, value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (id !== "measureSecondEntry") {
+    throw new TypeError(`score: ${id} does not take entryCount`);
+  }
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new TypeError("score: entryCount must be an integer >= 1");
+  }
+  return value;
 }
 
 function parseJudges(

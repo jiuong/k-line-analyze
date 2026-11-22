@@ -171,6 +171,20 @@ function renderFunctions(): void {
       sub.append(targetLabel);
     }
     if (spec.id === "measureSecondEntry") {
+      const countLabel = document.createElement("label");
+      countLabel.textContent = "次数";
+      const count = document.createElement("select");
+      count.dataset.functionId = spec.id;
+      count.dataset.role = "entry-count";
+      for (const value of [1, 2, 3]) {
+        const option = document.createElement("option");
+        option.value = String(value);
+        option.textContent = String(value);
+        count.append(option);
+      }
+      count.value = "2";
+      countLabel.append(count);
+      sub.append(countLabel);
       for (const judge of SECOND_ENTRY_JUDGES) {
         const judgeLabel = document.createElement("label");
         judgeLabel.className = "check";
@@ -255,7 +269,7 @@ function readRequest(): {
   symbols: string[];
   timeframes: string[];
   ranges: { from: number; to?: number }[];
-  functions: { id: ScoreFunctionId; target?: TakeProfitName; judges?: ScoreJudgeId[] }[];
+  functions: { id: ScoreFunctionId; target?: TakeProfitName; judges?: ScoreJudgeId[]; entryCount?: number }[];
   overlap: { partial: boolean; nested: boolean; outer: boolean };
 } {
   const symbols = selected(symbolSelect!);
@@ -275,11 +289,17 @@ function readRequest(): {
       const select = functionHost!.querySelector<HTMLSelectElement>(
         `select[data-role="target"][data-function-id="${id}"]`,
       );
-      const chosen: { id: ScoreFunctionId; target?: TakeProfitName; judges?: ScoreJudgeId[] } = {
+      const chosen: { id: ScoreFunctionId; target?: TakeProfitName; judges?: ScoreJudgeId[]; entryCount?: number } = {
         id: spec.id,
       };
       if (spec.targets.length > 0 && select) chosen.target = select.value as TakeProfitName;
-      if (spec.id === "measureSecondEntry") chosen.judges = checkedJudges();
+      if (spec.id === "measureSecondEntry") {
+        chosen.judges = checkedJudges();
+        const count = functionHost!.querySelector<HTMLSelectElement>(
+          `select[data-role="entry-count"][data-function-id="${id}"]`,
+        );
+        chosen.entryCount = Number(count?.value ?? "2");
+      }
       return chosen;
     }),
     overlap: {

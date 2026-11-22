@@ -111,6 +111,42 @@ describe("parseScoreRequest", () => {
       }),
     ).toThrow(/does not take judges/);
   });
+
+  it("keeps an omitted entry count and accepts a Second entry count", () => {
+    expect(
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureSecondEntry" }],
+      }).functions[0],
+    ).toEqual({ id: "measureSecondEntry" });
+    expect(
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureSecondEntry", entryCount: 1 }],
+      }).functions[0],
+    ).toEqual({ id: "measureSecondEntry", entryCount: 1 });
+  });
+
+  it("rejects a bad or misplaced entry count", () => {
+    expect(() =>
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureSecondEntry", entryCount: 0 }],
+      }),
+    ).toThrow(/entryCount/);
+    expect(() =>
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureSecondEntry", entryCount: 1.5 }],
+      }),
+    ).toThrow(/entryCount/);
+    expect(() =>
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureWedge", entryCount: 1 }],
+      }),
+    ).toThrow(/does not take entryCount/);
+  });
 });
 
 describe("iterateScoreRows", () => {
@@ -199,5 +235,36 @@ describe("iterateScoreRows", () => {
       readonly [unknown, { judges?: readonly string[] }]
     >;
     expect(forwarded[1]?.[1]).not.toHaveProperty("judges");
+  });
+
+  it("forwards a Second entry count and omits the field when absent", async () => {
+    const score = vi.fn(() => report());
+    const rows = [];
+    for await (const row of iterateScoreRows(
+      {
+        ...request(),
+        symbols: ["EURUSD"],
+        functions: [
+          { id: "measureSecondEntry", entryCount: 1 },
+          { id: "measureWedge" },
+        ],
+      },
+      {
+        load: async () => [{ time: FROM, open: 1, high: 1, low: 1, close: 1 }] as Bar[],
+        score,
+      },
+    )) {
+      rows.push(row);
+    }
+    expect(rows).toHaveLength(2);
+    expect(score).toHaveBeenNthCalledWith(
+      1,
+      expect.any(Array),
+      expect.objectContaining({ functionId: "measureSecondEntry", entryCount: 1 }),
+    );
+    const forwarded = score.mock.calls as ReadonlyArray<
+      readonly [unknown, { entryCount?: number }]
+    >;
+    expect(forwarded[1]?.[1]).not.toHaveProperty("entryCount");
   });
 });

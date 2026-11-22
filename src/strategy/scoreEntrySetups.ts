@@ -49,6 +49,8 @@ export type ScoreEntryOptions = {
   target?: TakeProfitName;
   /** Second entry only. Omit for the nine default judges. `[]` attaches none. */
   judges?: readonly ScoreJudgeId[];
+  /** Second entry only. Omit for the second with-trend break. */
+  entryCount?: number;
   overlap?: Partial<PatternOverlap>;
   swingSpan?: number;
   /** Replaces the classifier. Tests use this to feed entries. */
@@ -103,13 +105,17 @@ export function detectScoreSetups(
   target?: TakeProfitName,
   swingSpan?: number,
   judges?: readonly ScoreJudgeId[],
+  entryCount?: number,
 ): SetupCandidate[] {
   const chosen = assertScoreTarget(functionId, target);
   const span = swingSpan === undefined ? undefined : { swingSpan };
   switch (functionId) {
     case "measureSecondEntry":
       return attachTradeJudges(
-        secondEntryCandidates(classifySecondEntry(bars, span), chosen ?? "TP1"),
+        secondEntryCandidates(
+          classifySecondEntry(bars, secondEntryClassifyOptions(span, entryCount)),
+          chosen ?? "TP1",
+        ),
         resolveSecondEntryJudges(judges),
       );
     case "measureFailedBreakout":
@@ -123,6 +129,17 @@ export function detectScoreSetups(
     case "measureDoubleTopBottom":
       return doubleTopBottomCandidates(classifyDoubleTopBottom(bars, span));
   }
+}
+
+function secondEntryClassifyOptions(
+  span: { swingSpan: number } | undefined,
+  entryCount: number | undefined,
+): { swingSpan?: number; entryCount?: number } | undefined {
+  if (span === undefined && entryCount === undefined) return undefined;
+  return {
+    ...(span ?? {}),
+    ...(entryCount !== undefined ? { entryCount } : {}),
+  };
 }
 
 /**
@@ -160,6 +177,7 @@ export function scoreEntrySetups(
       target,
       options.swingSpan,
       options.judges,
+      options.entryCount,
     ));
 
   const live: LiveTrade[] = [];
