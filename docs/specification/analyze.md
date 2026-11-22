@@ -123,7 +123,7 @@ Shared reward/risk, fill outcome, and win-rate summary live in [`../spec/setup-m
 
 | functionId | Spec | 现状 |
 |------------|------|------|
-| `measureSecondEntry` | [`../spec/measure-second-entry.md`](../spec/measure-second-entry.md) | implemented. Measures `highN` / `lowN` from `classifySecondEntry` (`entryCount`, default 2) using `TP1` as target |
+| `measureSecondEntry` | [`../spec/measure-second-entry.md`](../spec/measure-second-entry.md) | implemented. Measures `highN` / `lowN` from `classifySecondEntry` (`entryCount`, default 2) using `TP1` as target. Omitted `judges` attaches `secondEntryJudges`; `scanTrade` does not run them |
 | `measureFailedBreakout` | [`../spec/measure-failed-breakout.md`](../spec/measure-failed-breakout.md) | implemented. Measures `failed_breakout`. Win rate uses `TP1` (half a range height from entry). `TP2` is the opposite edge and `TP3` is one more height beyond it |
 | `measureBreakoutPullback` | [`../spec/measure-breakout-pullback.md`](../spec/measure-breakout-pullback.md) | implemented. Measures `breakout_pullback` with the atom's measured target |
 | `measureWedge` | [`../spec/measure-wedge.md`](../spec/measure-wedge.md) | implemented. Only triggered wedges. Copies `role` onto `context` |

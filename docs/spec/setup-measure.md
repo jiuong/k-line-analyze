@@ -135,9 +135,11 @@ function tradeRangeFrom(range: {
 
 ## 成交后管理
 
-类型在 `setupMeasure`。组装函数是 `assembleTradeManager`，位于 `src/strategy/tradeManage.ts`。`scanTrade` 不调用 `manager`。缺省时 `revisions`、`sizeMarks`、`workingOrders` 为 `[]`，`activeStop` / `activeTarget` 等于计划价，`remainingSize` 在 `open` 时为 `1`，其余结果为 `0`。因此现有胜率不变。
+类型在 `setupMeasure`。组装函数是 `assembleTradeManager`，位于 `src/strategy/tradeManage.ts`。没有 `manager` 时，`revisions`、`sizeMarks`、`workingOrders` 为 `[]`，`activeStop` / `activeTarget` 等于计划价，`remainingSize` 在 `open` 时为 `1`，其余结果为 `0`，胜负仍按计划止损和目标。因此没挂管理器的形态胜率不变。
 
-一根 K 先按当时的全仓 `stop` / `target` 判断离场。没有平掉剩余仓位时，才把这根已收盘的 K 交给 `TradeManager`。最终数组至多一笔 `adjust`，另可有多笔 `exit` 和 `add`。`adjust` 最先执行，只改整仓价位，从下一根生效。`exit` 与 `add` 无先后，可操作部分仓位，各自带 `price`。`price` 等于该 K 的 `close` 时立即成交，否则从下一根起挂单。
+挂了 `manager` 时，成交之后、仓位归零之前，每一根已收盘 K 都调用一次。未成交的 K 和已经平掉之后的 K 不调用。一根 K 先处理上一根留下的挂单，再按当时的全仓 `stop` / `target` 判断离场。止损先于目标。这一步把剩余仓位打平的当根不再调用 `manager`。仍有仓位时才把截至当根的 K 交给 `TradeManager`。`adjust` 从下一根生效，止损只沿更紧方向更新。`exit` 与 `add` 的价格等于当根收盘则立即成交，否则从下一根起挂单，下一根的高低价包住该价才成交。加仓改持仓均价和仓位。
+
+仓位第一次归零时按总盈亏判定。多单是离场金额减持仓成本，空单相反，加仓计入成本。大于 0 为 `win`，等于 0 或小于 0 为 `loss`。止损或目标打掉余仓，以及管理动作把仓位减到 0，都走这一条。`rewardRisk` 仍是最初 Entry、Stop、目标的计划盈亏比。
 
 ```ts
 type TradeJudge = (state: TradeManageBar) => readonly TradeOpinion[];
@@ -147,7 +149,7 @@ function assembleTradeManager(judges: readonly TradeJudge[]): TradeManager;
 
 一次收盘收集每个 judge 的意见，不把上一份动作列表传回去。judge 只能阅读 `barsThroughClose`，不能看到更晚的 K。组装函数再用周期快照、反转四步和 `resolveTradeConflict` 收成动作。规则见 [resolve-trade-conflict.md](resolve-trade-conflict.md)。最终仍至多一笔 `adjust`，`exit.fraction` 之和不超过 `1`，否则抛 `TypeError`。
 
-各 `measure*` 收到 `options.judges` 时，用 `attachTradeJudges` 把组装结果写到 candidate 的 `manager`。不改 `scanTrade`。
+各 `measure*` 收到 `options.judges` 时，用 `attachTradeJudges` 把组装结果写到 candidate 的 `manager`。`settleSetup` 把这个 `manager` 传给 `scanTrade`。`measureSecondEntry` 在省略 `judges` 时使用 `secondEntryJudges`，见 [measure-second-entry.md](measure-second-entry.md)。评分回放的二次入场候选也挂同一组。
 
 ## 不做
 

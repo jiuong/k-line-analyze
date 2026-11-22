@@ -146,7 +146,7 @@ export type SetupCandidate = {
   /** Extra target lines for overlay (e.g. TP1–TP4). Win-rate still uses `target`. */
   targets?: readonly SetupTargetLevel[];
   context?: Record<string, unknown>;
-  /** Optional post-fill manager. `scanTrade` does not call it. */
+  /** Post-fill manager. The scan calls it while size remains. */
   manager?: TradeManager;
 };
 
@@ -165,8 +165,11 @@ export type ResolveOutcomePrices = {
   stop: number;
   target: number;
   entryTime: TimeString;
-  /** Optional post-fill manager. `scanTrade` does not call it. */
+  /** Post-fill manager. Called on each closed bar that still has size. */
   manager?: TradeManager;
+  /** Setup identity passed to the manager. Omitted callers get a synthetic one. */
+  position?: TradePosition;
+  context?: Readonly<Record<string, unknown>>;
 };
 
 function assertFinite(price: number, name: string): void {
@@ -219,6 +222,9 @@ export function settleSetup(
     stop: candidate.stop,
     target: candidate.target,
     entryTime: candidate.entryTime,
+    manager: candidate.manager,
+    position: tradePositionFromCandidate(candidate),
+    context: candidate.context,
   });
   const tradeRange = candidate.tradeSpan
     ? {
@@ -243,12 +249,12 @@ export function settleSetup(
         : settled.maxFavorable / planned.risk,
     outcome: settled.outcome,
     range: tradeRange,
-    revisions: [],
-    sizeMarks: [],
-    workingOrders: [],
-    activeStop: candidate.stop,
-    activeTarget: candidate.target,
-    remainingSize: settled.outcome === "open" ? 1 : 0,
+    revisions: settled.revisions,
+    sizeMarks: settled.sizeMarks,
+    workingOrders: settled.workingOrders,
+    activeStop: settled.activeStop,
+    activeTarget: settled.activeTarget,
+    remainingSize: settled.remainingSize,
   };
   if (candidate.targets !== undefined) trade.targets = [...candidate.targets];
   if (candidate.context !== undefined) trade.context = candidate.context;
@@ -326,6 +332,12 @@ export type TradeResult = {
   maxFavorable: number;
   /** Exit bar time when filled (stop/target/open end). Omitted when unfilled. */
   exitTime?: TimeString;
+  revisions: readonly TradeLevelMark[];
+  sizeMarks: readonly TradeSizeMark[];
+  workingOrders: readonly WorkingOrder[];
+  activeStop: number;
+  activeTarget: number;
+  remainingSize: number;
 };
 
 /**
@@ -338,12 +350,35 @@ export type TradeScan = {
   status: TradeScanStatus;
   maxFavorable: number;
   exitTime?: TimeString;
+  revisions: readonly TradeLevelMark[];
+  sizeMarks: readonly TradeSizeMark[];
+  workingOrders: readonly WorkingOrder[];
+  activeStop: number;
+  activeTarget: number;
+  remainingSize: number;
+};
+
+const FLAT_SIZE = 1e-9;
+
+type PositionBook = {
+  stop: number;
+  target: number;
+  size: number;
+  averageEntry: number;
+  /** Cost of the original fill plus later adds. */
+  entryNotional: number;
+  revisions: TradeLevelMark[];
+  sizeMarks: TradeSizeMark[];
+  working: WorkingOrder[];
+  exitNotional: number;
+  exitSize: number;
 };
 
 /**
  * Fill scan from the bar after `entryTime`.
  * A window that ends before price touches entry or stop is `pending`.
  * Stop before fill is `unfilled`.
+ * With a manager, each later closed bar that still has size is judged once.
  */
 export function scanTrade(
   bars: readonly Bar[],
@@ -378,30 +413,261 @@ export function scanTrade(
       break;
     }
     if (touchesStop(bar, direction, stop)) {
-      return { status: "unfilled", maxFavorable: 0 };
+      return plainScan("unfilled", 0, undefined, stop, target);
     }
   }
   if (fillIndex === undefined) {
-    return { status: "pending", maxFavorable: 0 };
+    return plainScan("pending", 0, undefined, stop, target);
   }
 
+  if (prices.manager === undefined) {
+    return scanPlanned(bars, prices, fillIndex);
+  }
+  return scanManaged(bars, prices, entryIndex, fillIndex);
+}
+
+function scanPlanned(
+  bars: readonly Bar[],
+  prices: ResolveOutcomePrices,
+  fillIndex: number,
+): TradeScan {
+  const { direction, entry, stop, target } = prices;
   let maxFavorable = 0;
   for (let index = fillIndex; index < bars.length; index += 1) {
     const bar = bars[index]!;
-    const favorable =
-      direction === "up" ? bar.high - entry : entry - bar.low;
+    const favorable = direction === "up" ? bar.high - entry : entry - bar.low;
     if (favorable > maxFavorable) maxFavorable = favorable;
-    const hitStop = touchesStop(bar, direction, stop);
-    const hitTarget = touchesTarget(bar, direction, target);
     const exitTime = toTimeString(bar.time);
-    if (hitStop) return { status: "loss", maxFavorable, exitTime };
-    if (hitTarget) return { status: "win", maxFavorable, exitTime };
+    if (touchesStop(bar, direction, stop)) return plainScan("loss", maxFavorable, exitTime, stop, target);
+    if (touchesTarget(bar, direction, target)) return plainScan("win", maxFavorable, exitTime, stop, target);
   }
   const last = bars[bars.length - 1]!;
+  return plainScan("open", maxFavorable, toTimeString(last.time), stop, target);
+}
+
+function scanManaged(
+  bars: readonly Bar[],
+  prices: ResolveOutcomePrices,
+  entryIndex: number,
+  fillIndex: number,
+): TradeScan {
+  const { direction, entry, stop, target } = prices;
+  const manager = prices.manager!;
+  const book: PositionBook = {
+    stop,
+    target,
+    size: 1,
+    averageEntry: entry,
+    entryNotional: entry,
+    revisions: [],
+    sizeMarks: [],
+    working: [],
+    exitNotional: 0,
+    exitSize: 0,
+  };
+  let maxFavorable = 0;
+  let pending: { stop?: number; target?: number } | undefined;
+  const fillTime = toTimeString(bars[fillIndex]!.time);
+
+  for (let index = fillIndex; index < bars.length; index += 1) {
+    const bar = bars[index]!;
+    const time = toTimeString(bar.time);
+    if (pending !== undefined) {
+      applyAdjust(book, direction, time, pending);
+      pending = undefined;
+    }
+    fillWorking(book, bar, time);
+    if (book.size > FLAT_SIZE) {
+      const favorable = direction === "up" ? bar.high - entry : entry - bar.low;
+      if (favorable > maxFavorable) maxFavorable = favorable;
+    }
+    if (book.size > FLAT_SIZE && touchesStop(bar, direction, book.stop)) {
+      fillExit(book, time, book.stop, book.size);
+      return managedScan(managedOutcome(direction, book), maxFavorable, time, book);
+    }
+    if (book.size > FLAT_SIZE && touchesTarget(bar, direction, book.target)) {
+      fillExit(book, time, book.target, book.size);
+      return managedScan(managedOutcome(direction, book), maxFavorable, time, book);
+    }
+    if (book.size <= FLAT_SIZE) {
+      return managedScan(managedOutcome(direction, book), maxFavorable, time, book);
+    }
+    const actions = manager({
+      direction,
+      position: prices.position ?? {
+        basis: "managed",
+        signalTime: prices.entryTime,
+        signalPrice: entry,
+        range: { start: prices.entryTime },
+      },
+      entry,
+      averageEntry: book.averageEntry,
+      size: book.size,
+      stop: book.stop,
+      target: book.target,
+      initialStop: stop,
+      initialTarget: target,
+      entryTime: prices.entryTime,
+      fillTime,
+      barsThroughClose: bars.slice(0, index + 1),
+      barsBeforeEntry: bars.slice(0, entryIndex),
+      barsFromEntry: bars.slice(entryIndex, index + 1),
+      bar,
+      context: prices.context,
+    }) ?? [];
+    pending = applyAdvice(book, bar, time, actions);
+    if (book.size <= FLAT_SIZE) {
+      return managedScan(managedOutcome(direction, book), maxFavorable, time, book);
+    }
+  }
+  const last = bars[bars.length - 1]!;
+  return managedScan("open", maxFavorable, toTimeString(last.time), book);
+}
+
+function applyAdjust(
+  book: PositionBook,
+  direction: SetupDirection,
+  time: TimeString,
+  adjust: { stop?: number; target?: number },
+): void {
+  let changed = false;
+  if (adjust.stop !== undefined && isTighter(direction, book.stop, adjust.stop)) {
+    book.stop = adjust.stop;
+    changed = true;
+  }
+  if (adjust.target !== undefined && Number.isFinite(adjust.target) && adjust.target !== book.target) {
+    book.target = adjust.target;
+    changed = true;
+  }
+  if (changed) book.revisions.push({ time, stop: book.stop, target: book.target });
+}
+
+function applyAdvice(
+  book: PositionBook,
+  bar: Bar,
+  time: TimeString,
+  actions: readonly TradeAction[],
+): { stop?: number; target?: number } | undefined {
+  let pending: { stop?: number; target?: number } | undefined;
+  const sizeAtCall = book.size;
+  for (const action of actions) {
+    if (book.size <= FLAT_SIZE && action.kind !== "adjust") continue;
+    if (action.kind === "adjust") {
+      pending = {
+        stop: action.stop ?? pending?.stop,
+        target: action.target ?? pending?.target,
+      };
+      continue;
+    }
+    if (action.kind === "exit") {
+      const size = action.fraction * sizeAtCall;
+      if (action.price === bar.close) fillExit(book, time, action.price, size);
+      else book.working.push({ kind: "exit", price: action.price, size, placedAt: time });
+      continue;
+    }
+    if (action.price === bar.close) fillAdd(book, time, action.price, action.size);
+    else book.working.push({ kind: "add", price: action.price, size: action.size, placedAt: time });
+  }
+  return pending;
+}
+
+function fillWorking(book: PositionBook, bar: Bar, time: TimeString): void {
+  const resting: WorkingOrder[] = [];
+  for (const order of book.working) {
+    if (bar.low <= order.price && order.price <= bar.high) {
+      if (order.kind === "exit") fillExit(book, time, order.price, order.size);
+      else fillAdd(book, time, order.price, order.size);
+      continue;
+    }
+    resting.push(order);
+  }
+  book.working = resting;
+}
+
+function fillExit(book: PositionBook, time: TimeString, price: number, size: number): void {
+  const filled = Math.min(Math.max(size, 0), book.size);
+  if (!(filled > FLAT_SIZE) || !Number.isFinite(price)) return;
+  book.size -= filled;
+  book.exitNotional += price * filled;
+  book.exitSize += filled;
+  book.sizeMarks.push({
+    time,
+    kind: "exit",
+    price,
+    size: filled,
+    remaining: book.size,
+    averageEntry: book.averageEntry,
+  });
+}
+
+function fillAdd(book: PositionBook, time: TimeString, price: number, size: number): void {
+  if (!(size > 0) || !Number.isFinite(price)) return;
+  const next = book.size + size;
+  book.averageEntry = book.size > FLAT_SIZE
+    ? (book.averageEntry * book.size + price * size) / next
+    : price;
+  book.entryNotional += price * size;
+  book.size = next;
+  book.sizeMarks.push({
+    time,
+    kind: "add",
+    price,
+    size,
+    remaining: book.size,
+    averageEntry: book.averageEntry,
+  });
+}
+
+/** Closed-trade cash PnL. Long is proceeds minus cost; short is the reverse. */
+function positionPnl(direction: SetupDirection, entryNotional: number, exitNotional: number): number {
+  return direction === "up" ? exitNotional - entryNotional : entryNotional - exitNotional;
+}
+
+function managedOutcome(direction: SetupDirection, book: PositionBook): "win" | "loss" {
+  return positionPnl(direction, book.entryNotional, book.exitNotional) > 0 ? "win" : "loss";
+}
+
+function isTighter(direction: SetupDirection, current: number, next: number): boolean {
+  if (!Number.isFinite(next)) return false;
+  return direction === "up" ? next > current : next < current;
+}
+
+function plainScan(
+  status: TradeScanStatus,
+  maxFavorable: number,
+  exitTime: TimeString | undefined,
+  stop: number,
+  target: number,
+): TradeScan {
   return {
-    status: "open",
+    status,
     maxFavorable,
-    exitTime: toTimeString(last.time),
+    exitTime,
+    revisions: [],
+    sizeMarks: [],
+    workingOrders: [],
+    activeStop: stop,
+    activeTarget: target,
+    remainingSize: status === "open" ? 1 : 0,
+  };
+}
+
+function managedScan(
+  status: TradeScanStatus,
+  maxFavorable: number,
+  exitTime: TimeString,
+  book: PositionBook,
+): TradeScan {
+  return {
+    status,
+    maxFavorable,
+    exitTime,
+    revisions: book.revisions,
+    sizeMarks: book.sizeMarks,
+    workingOrders: book.working,
+    activeStop: book.stop,
+    activeTarget: book.target,
+    remainingSize: book.size <= FLAT_SIZE ? 0 : book.size,
   };
 }
 
@@ -419,6 +685,12 @@ export function resolveTradeResult(
     outcome: scan.status === "pending" ? "unfilled" : scan.status,
     maxFavorable: scan.maxFavorable,
     exitTime: scan.exitTime,
+    revisions: scan.revisions,
+    sizeMarks: scan.sizeMarks,
+    workingOrders: scan.workingOrders,
+    activeStop: scan.activeStop,
+    activeTarget: scan.activeTarget,
+    remainingSize: scan.remainingSize,
   };
 }
 
@@ -576,11 +848,6 @@ export function scoreTradeStats(trades: readonly SetupTrade[]): ScoreTradeStats 
   };
 }
 
-/** Closed-trade cash PnL. Long is proceeds minus cost; short is the reverse. */
-function positionPnl(direction: SetupDirection, entryNotional: number, exitNotional: number): number {
-  return direction === "up" ? exitNotional - entryNotional : entryNotional - exitNotional;
-}
-
 /**
  * Realized R of a closed trade. Exit marks use cash PnL / initial risk.
  * Without them, a win uses planned `rewardRisk` and a loss uses `-1`.
@@ -600,5 +867,6 @@ function realizedR(trade: SetupTrade): number | null {
     if (mark.kind === "add") entryNotional += mark.price * mark.size;
     else exitNotional += mark.price * mark.size;
   }
-  return positionPnl(trade.direction, entryNotional, exitNotional) / trade.risk;
+  const pnl = positionPnl(trade.direction, entryNotional, exitNotional);
+  return pnl / trade.risk;
 }

@@ -190,3 +190,12 @@
 | 1 | [impl-judge-double-top-bottom](impl-judge-double-top-bottom.md) | done |
 | 1 | [impl-judge-micro-double](impl-judge-micro-double.md) | done |
 | 1 | [impl-judge-major-trend-reversal](impl-judge-major-trend-reversal.md) | done |
+
+### 二次入场管理组
+
+依赖批次 1 和批次 2。不改各 judge 的互相调用，也不把批次 3 的身份判断接进来。
+
+| 顺序 | 任务 | 状态 |
+|------|------|------|
+| 1 | [wire-second-entry-judges](wire-second-entry-judges.md) | done |
+| 2 | [apply-second-entry-judges](apply-second-entry-judges.md) | done |

@@ -45,7 +45,7 @@ describe("resolveTradeConflict", () => {
   it("tightens and keeps a climax partial in a spike, and does not exit", () => {
     const actions = resolveTradeConflict(
       input({
-        cycle: { form: "spike", location: "extreme" },
+        cycle: { form: "spike", location: "extreme", side: "up" },
         opinions: [
           opinion({ role: "premise", relation: "against", act: "exit", stop: 9, price: 12 }),
           opinion({ role: "premise", relation: "against", act: "partial", fraction: 0.25, price: 12 }),
@@ -71,15 +71,37 @@ describe("resolveTradeConflict", () => {
     expect(actions).toEqual([{ kind: "adjust", stop: 9, target: 14 }]);
   });
 
-  it("turns an against exit at a channel extreme into a tighten", () => {
+  it("flattens at a channel extreme when all four steps are present", () => {
     const actions = resolveTradeConflict(
       input({
-        cycle: { form: "channel", location: "extreme" },
+        cycle: { form: "channel", location: "extreme", side: "up" },
         steps: all,
         opinions: [opinion({ role: "premise", relation: "against", act: "exit", stop: 9.5, price: 12 })],
       }),
     );
+    expect(actions).toEqual([{ kind: "exit", fraction: 1, price: 12 }]);
+  });
+
+  it("only tightens at a channel extreme while a step is missing", () => {
+    const actions = resolveTradeConflict(
+      input({
+        cycle: { form: "channel", location: "extreme", side: "up" },
+        steps: { ...all, followThrough: false },
+        opinions: [opinion({ role: "premise", relation: "against", act: "exit", stop: 9.5, price: 12 })],
+      }),
+    );
     expect(actions).toEqual([{ kind: "adjust", stop: 9.5, target: 14 }]);
+  });
+
+  it("flattens a long in a bear spike when all four steps are present", () => {
+    const actions = resolveTradeConflict(
+      input({
+        cycle: { form: "spike", location: "extreme", side: "down" },
+        steps: all,
+        opinions: [opinion({ role: "premise", relation: "against", act: "exit", price: 11 })],
+      }),
+    );
+    expect(actions).toEqual([{ kind: "exit", fraction: 1, price: 11 }]);
   });
 
   it("does nothing in the middle of a range", () => {
@@ -124,21 +146,34 @@ describe("resolveTradeConflict", () => {
     expect(actions).toEqual([{ kind: "exit", fraction: 1, price: 11.5 }]);
   });
 
-  it("keeps the tighter of two stops and caps partials at 1", () => {
+  it("keeps the tighter stop and the single largest partial", () => {
     const actions = resolveTradeConflict(
       input({
         opinions: [
           opinion({ role: "manage", relation: "with", act: "tighten", stop: 9 }),
           opinion({ role: "manage", relation: "with", act: "tighten", stop: 8.5 }),
-          opinion({ role: "manage", relation: "with", act: "partial", fraction: 0.6, price: 12 }),
-          opinion({ role: "manage", relation: "with", act: "partial", fraction: 0.6, price: 12.5 }),
+          opinion({ role: "manage", relation: "with", act: "partial", fraction: 0.5, price: 12 }),
+          opinion({ role: "manage", relation: "with", act: "partial", fraction: 0.8, price: 12.5 }),
         ],
       }),
     );
     expect(actions).toEqual([
       { kind: "adjust", stop: 9, target: 14 },
-      { kind: "exit", fraction: 0.6, price: 12 },
-      { kind: "exit", fraction: 0.4, price: 12.5 },
+      { kind: "exit", fraction: 0.8, price: 12.5 },
+    ]);
+  });
+
+  it("does not add inside a range or after the position has already been added to", () => {
+    const add = opinion({ role: "premise", relation: "with", act: "add", size: 2, price: 11 });
+    expect(
+      resolveTradeConflict(input({ cycle: { form: "range", location: "extreme" }, opinions: [add] })),
+    ).toEqual([]);
+    expect(
+      resolveTradeConflict(input({ cycle: { form: "range", location: "middle" }, opinions: [add] })),
+    ).toEqual([]);
+    expect(resolveTradeConflict(input({ size: 2, opinions: [add] }))).toEqual([]);
+    expect(resolveTradeConflict(input({ opinions: [add, { ...add, price: 12 }] }))).toEqual([
+      { kind: "add", size: 1, price: 11 },
     ]);
   });
 

@@ -30,17 +30,13 @@ function abcBear(): Bar[] {
 }
 
 describe("judgeSecondEntry", () => {
-  it("adds on the bar where high2 first appears", () => {
-    expect(judgeSecondEntry(manageState("up", abcBull()))).toEqual([
-      { role: "premise", relation: "with", act: "add", size: SECOND_ENTRY_ADD_SIZE },
-    ]);
+  it("does not add when the high2 break bar is already in the past", () => {
+    expect(judgeSecondEntry(manageState("up", abcBull()))).toEqual([]);
     expect(SECOND_ENTRY_ADD_SIZE).toBe(1);
   });
 
-  it("adds on the bar where low2 first appears", () => {
-    expect(judgeSecondEntry(manageState("down", abcBear()))).toEqual([
-      { role: "premise", relation: "with", act: "add", size: 1 },
-    ]);
+  it("does not add when the low2 break bar is already in the past", () => {
+    expect(judgeSecondEntry(manageState("down", abcBear()))).toEqual([]);
   });
 
   it("submits nothing when the second entry is against the position", () => {

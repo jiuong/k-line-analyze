@@ -8,6 +8,8 @@ export type MarketLocation = "extreme" | "middle";
 export type CycleSnapshot = {
   form: MarketForm;
   location: MarketLocation;
+  /** Direction of a spike, channel, or swing. Absent for a range. */
+  side?: SetupDirection;
 };
 
 export type OpinionRole = "premise" | "manage";
@@ -55,7 +57,7 @@ type AgainstMode = "ignore" | "reduce" | "sequence";
 /** Turn opinions, a cycle, and the four steps into at most one adjust plus exits and adds. */
 export function resolveTradeConflict(input: ResolveConflictInput): TradeAction[] {
   assertInput(input);
-  const mode = againstMode(input.cycle);
+  const mode = againstMode(input.cycle, input.direction);
   const manageAllowed = !(input.cycle.form === "range" && input.cycle.location === "middle");
   const complete = stepsComplete(input.steps);
   const exiting = wantsExit(input.opinions, mode, complete);
@@ -76,10 +78,14 @@ export function resolveTradeConflict(input: ResolveConflictInput): TradeAction[]
   return actions;
 }
 
-function againstMode(cycle: CycleSnapshot): AgainstMode {
+function opposite(direction: SetupDirection): SetupDirection {
+  return direction === "up" ? "down" : "up";
+}
+
+function againstMode(cycle: CycleSnapshot, direction: SetupDirection): AgainstMode {
   if (cycle.form === "range" && cycle.location === "middle") return "ignore";
-  if (cycle.form === "spike") return "reduce";
-  if (cycle.form === "channel") return cycle.location === "extreme" ? "reduce" : "ignore";
+  if (cycle.form === "channel" && cycle.location === "middle") return "ignore";
+  if (cycle.form === "spike" && cycle.side !== opposite(direction)) return "reduce";
   return "sequence";
 }
 
@@ -148,19 +154,14 @@ function partials(
   manageAllowed: boolean,
 ): TradeAction[] {
   if (!input.inProfit) return [];
-  const exits: TradeAction[] = [];
-  let used = 0;
+  let chosen: TradeOpinion | undefined;
   for (const opinion of input.opinions) {
     if (opinion.act !== "partial" || !allowsPartial(opinion, mode, manageAllowed)) continue;
-    const room = 1 - used;
-    if (room <= 0) break;
-    const fraction = Math.min(opinion.fraction!, room);
-    if (fraction <= 0) continue;
-    assertOpen(input.size);
-    exits.push({ kind: "exit", fraction, price: opinion.price! });
-    used += fraction;
+    if (chosen === undefined || opinion.fraction! > chosen.fraction!) chosen = opinion;
   }
-  return exits;
+  if (chosen === undefined) return [];
+  assertOpen(input.size);
+  return [{ kind: "exit", fraction: chosen.fraction!, price: chosen.price! }];
 }
 
 function allowsPartial(opinion: TradeOpinion, mode: AgainstMode, manageAllowed: boolean): boolean {
@@ -174,6 +175,7 @@ function additions(
   mode: AgainstMode,
   complete: boolean,
 ): TradeAction[] {
+  if (input.cycle.form === "range" || input.size > 1) return [];
   const againstLive = input.opinions.some(
     (opinion) =>
       opinion.role === "premise" &&
@@ -182,14 +184,11 @@ function additions(
       mode !== "ignore",
   );
   if (againstLive && !complete) return [];
-  const adds: TradeAction[] = [];
-  for (const opinion of input.opinions) {
-    if (opinion.role !== "premise" || opinion.relation !== "with" || opinion.act !== "add") {
-      continue;
-    }
-    adds.push({ kind: "add", size: opinion.size!, price: opinion.price! });
-  }
-  return adds;
+  const opinion = input.opinions.find(
+    (item) => item.role === "premise" && item.relation === "with" && item.act === "add",
+  );
+  if (opinion === undefined) return [];
+  return [{ kind: "add", size: Math.min(opinion.size!, 1), price: opinion.price! }];
 }
 
 function assertOpen(size: number): void {
@@ -216,6 +215,13 @@ function assertInput(input: ResolveConflictInput): void {
     throw new TypeError("resolveTradeConflict: inProfit must be a boolean");
   }
   if (!FORMS.has(input.cycle?.form) || !LOCATIONS.has(input.cycle?.location)) {
+    throw new TypeError("resolveTradeConflict: cycle is invalid");
+  }
+  if (
+    input.cycle.side !== undefined &&
+    input.cycle.side !== "up" &&
+    input.cycle.side !== "down"
+  ) {
     throw new TypeError("resolveTradeConflict: cycle is invalid");
   }
   if (!isSteps(input.steps)) {

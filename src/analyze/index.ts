@@ -33,6 +33,7 @@ export {
   measureSecondEntry,
   secondEntryCandidates,
 } from "./measureSecondEntry.js";
+export { secondEntryJudges } from "../strategy/secondEntryJudges.js";
 export { classifySignalBar } from "./classifySignalBar.js";
 export { classifySpike } from "./classifySpike.js";
 export { classifyClimax } from "./classifyClimax.js";

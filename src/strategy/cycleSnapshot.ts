@@ -6,6 +6,7 @@ import { classifyTradingRange } from "../analyze/classifyTradingRange.js";
 import type { AnalyzeResult } from "../types/analysis.js";
 import type { Bar } from "../types/bars.js";
 import { toTimeString } from "../utils/time.js";
+import type { SetupDirection } from "../utils/setupPrices.js";
 import type { CycleSnapshot, MarketForm } from "./resolveTradeConflict.js";
 
 /** Close within this fraction of either edge is `extreme`. */
@@ -42,7 +43,19 @@ export function cycleSnapshot(bars: readonly Bar[], options?: CycleSnapshotOptio
   const lastTime = toTimeString(list[list.length - 1]!.time);
   const chosen = pick(list, swingSpan, lastTime);
   if (chosen === undefined) return { form: "swing", location: "middle" };
-  return { form: chosen.form, location: locationOf(list, chosen.result, edgeBand) };
+  const snapshot: CycleSnapshot = {
+    form: chosen.form,
+    location: locationOf(list, chosen.result, edgeBand),
+  };
+  const side = structureSide(chosen.result.name);
+  if (side !== undefined) snapshot.side = side;
+  return snapshot;
+}
+
+function structureSide(name: string): SetupDirection | undefined {
+  if (name.includes("bull")) return "up";
+  if (name.includes("bear")) return "down";
+  return undefined;
 }
 
 function pick(

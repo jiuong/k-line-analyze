@@ -10,6 +10,7 @@ import {
 import type { SetupDirection } from "../utils/setupPrices.js";
 import type { TakeProfitName } from "../utils/takeProfit.js";
 import { countedEntrySide } from "../utils/secondEntries.js";
+import { secondEntryJudges } from "../strategy/secondEntryJudges.js";
 import { attachTradeJudges, type TradeManageOptions } from "../strategy/tradeManage.js";
 import {
   classifySecondEntry,
@@ -37,7 +38,10 @@ export function measureSecondEntry(
   return measureReport(
     FUNCTION_ID,
     bars,
-    attachTradeJudges(secondEntryCandidates(classified), options?.judges),
+    attachTradeJudges(
+      secondEntryCandidates(classified),
+      options?.judges ?? secondEntryJudges,
+    ),
   );
 }
 

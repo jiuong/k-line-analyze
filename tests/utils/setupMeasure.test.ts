@@ -265,7 +265,7 @@ describe("resolveTradeResult maxFavorable", () => {
         target: 14,
         entryTime: time(0),
       }),
-    ).toEqual({ outcome: "unfilled", maxFavorable: 0 });
+    ).toMatchObject({ outcome: "unfilled", maxFavorable: 0, remainingSize: 0 });
   });
 
   it("tracks open trades through the end of the series", () => {
@@ -436,6 +436,164 @@ describe("scanTrade", () => {
     };
     expect(scanTrade(bars, prices).status).toBe("unfilled");
     expect(resolveOutcome(bars, prices)).toBe("unfilled");
+  });
+
+  it("keeps the planned outcome when no manager is attached", () => {
+    const bars = [bar(0, 10, 9), bar(1, 10.5, 9.5, 10.2), bar(2, 15, 10)];
+    const scan = scanTrade(bars, {
+      direction: "up",
+      entry: 10,
+      stop: 8,
+      target: 14,
+      entryTime: time(0),
+    });
+    expect(scan.status).toBe("win");
+    expect(scan.revisions).toEqual([]);
+    expect(scan.sizeMarks).toEqual([]);
+    expect(scan.remainingSize).toBe(0);
+  });
+
+  it("judges each open bar and stops out on the tightened stop", () => {
+    const judged: number[] = [];
+    const bars = [bar(0, 10, 9), bar(1, 11, 10, 10.5), bar(2, 11, 9.4, 10), bar(3, 16, 12)];
+    const scan = scanTrade(bars, {
+      direction: "up",
+      entry: 10,
+      stop: 8,
+      target: 14,
+      entryTime: time(0),
+      manager: (state) => {
+        judged.push(state.bar.time);
+        if (state.bar.time !== bars[1]!.time) return [];
+        return [{ kind: "adjust", stop: 9.5, target: 14 }];
+      },
+    });
+    expect(judged).toEqual([bars[1]!.time]);
+    expect(scan.status).toBe("loss");
+    expect(scan.exitTime).toBe(time(2));
+    expect(scan.activeStop).toBe(9.5);
+    expect(scan.revisions).toEqual([{ time: time(2), stop: 9.5, target: 14 }]);
+    expect(scan.remainingSize).toBe(0);
+  });
+
+  it("counts a profitable scale-out as a win when the remainder stops", () => {
+    const bars = [bar(0, 10, 9), bar(1, 14.5, 10, 14), bar(2, 9, 7.5)];
+    const scan = scanTrade(bars, {
+      direction: "up",
+      entry: 10,
+      stop: 8,
+      target: 20,
+      entryTime: time(0),
+      manager: (state) => {
+        if (state.bar.time !== bars[1]!.time) return [];
+        return [{ kind: "exit", fraction: 0.5, price: state.bar.close }];
+      },
+    });
+    expect(scan.status).toBe("win");
+    expect(scan.exitTime).toBe(time(2));
+    expect(scan.remainingSize).toBe(0);
+  });
+
+  it("counts a flat or losing scale-out as a loss when the remainder stops", () => {
+    const flat = [bar(0, 10, 9), bar(1, 12.5, 10, 12), bar(2, 9, 7.5)];
+    const losing = [bar(0, 10, 9), bar(1, 11, 10, 10.5), bar(2, 9, 7.5)];
+    const prices = {
+      direction: "up" as const,
+      entry: 10,
+      stop: 8,
+      target: 20,
+      entryTime: time(0),
+    };
+    const manager = (closeBar: Bar) => (state: { bar: Bar }) => {
+      if (state.bar.time !== closeBar.time) return [];
+      return [{ kind: "exit" as const, fraction: 0.5, price: state.bar.close }];
+    };
+    expect(scanTrade(flat, { ...prices, manager: manager(flat[1]!) }).status).toBe("loss");
+    expect(scanTrade(losing, { ...prices, manager: manager(losing[1]!) }).status).toBe("loss");
+  });
+
+  it("takes a partial at the close and lets the remainder reach the target", () => {
+    const judged: number[] = [];
+    const bars = [bar(0, 10, 9), bar(1, 11.5, 10, 11), bar(2, 15, 11)];
+    const scan = scanTrade(bars, {
+      direction: "up",
+      entry: 10,
+      stop: 8,
+      target: 14,
+      entryTime: time(0),
+      manager: (state) => {
+        judged.push(state.bar.time);
+        if (state.bar.time !== bars[1]!.time) return [];
+        return [{ kind: "exit", fraction: 0.5, price: state.bar.close }];
+      },
+    });
+    expect(judged).toEqual([bars[1]!.time]);
+    expect(scan.status).toBe("win");
+    expect(scan.sizeMarks).toEqual([
+      {
+        time: time(1),
+        kind: "exit",
+        price: 11,
+        size: 0.5,
+        remaining: 0.5,
+        averageEntry: 10,
+      },
+      {
+        time: time(2),
+        kind: "exit",
+        price: 14,
+        size: 0.5,
+        remaining: 0,
+        averageEntry: 10,
+      },
+    ]);
+  });
+
+  it("flattens at the close and does not judge later bars", () => {
+    const judged: number[] = [];
+    const bars = [bar(0, 10, 9), bar(1, 11.5, 10, 11), bar(2, 15, 11)];
+    const scan = scanTrade(bars, {
+      direction: "up",
+      entry: 10,
+      stop: 8,
+      target: 14,
+      entryTime: time(0),
+      manager: (state) => {
+        judged.push(state.bar.time);
+        return [{ kind: "exit", fraction: 1, price: state.bar.close }];
+      },
+    });
+    expect(judged).toEqual([bars[1]!.time]);
+    expect(scan.status).toBe("win");
+    expect(scan.remainingSize).toBe(0);
+    expect(scan.exitTime).toBe(time(1));
+  });
+
+  it("fills a resting add on the next bar that trades its price", () => {
+    const bars = [bar(0, 10, 9), bar(1, 11, 10, 10.5), bar(2, 12.5, 11.5, 12)];
+    const scan = scanTrade(bars, {
+      direction: "up",
+      entry: 10,
+      stop: 8,
+      target: 20,
+      entryTime: time(0),
+      manager: (state) => {
+        if (state.bar.time !== bars[1]!.time) return [];
+        return [{ kind: "add", size: 1, price: 12 }];
+      },
+    });
+    expect(scan.status).toBe("open");
+    expect(scan.remainingSize).toBe(2);
+    expect(scan.sizeMarks).toEqual([
+      {
+        time: time(2),
+        kind: "add",
+        price: 12,
+        size: 1,
+        remaining: 2,
+        averageEntry: 11,
+      },
+    ]);
   });
 });
 

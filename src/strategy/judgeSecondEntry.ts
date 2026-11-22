@@ -2,7 +2,7 @@ import { classifySecondEntry } from "../analyze/classifySecondEntry.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
 import type { TradeManageBar } from "../utils/setupMeasure.js";
 import type { TradeOpinion } from "./resolveTradeConflict.js";
-import { isJudgedBar, opinionRelation } from "./judgeContext.js";
+import { isDecisiveBar, isJudgedBar, opinionRelation } from "./judgeContext.js";
 
 /** One extra unit. Only the default H2 / L2 count is an add. */
 export const SECOND_ENTRY_ADD_SIZE = 1;
@@ -16,15 +16,18 @@ export function judgeSecondEntry(state: TradeManageBar): readonly TradeOpinion[]
   const seen = new Set((prior?.results ?? []).map(entryKey));
   const submitted: TradeOpinion[] = [];
   for (const item of found.results) {
+    const entry = item.levels.find((level) => level.name === "Entry");
     const key = entryKey(item);
     const signal = entryDirection(item.name);
-    if (!key || !signal || seen.has(key)) continue;
+    if (!entry || !key || !signal || seen.has(key)) continue;
+    if (!isDecisiveBar(state.bar, entry.time)) continue;
     if (opinionRelation(state.direction, signal) !== "with") continue;
     submitted.push({
       role: "premise",
       relation: "with",
       act: "add",
       size: SECOND_ENTRY_ADD_SIZE,
+      price: entry.price,
     });
   }
   return submitted;

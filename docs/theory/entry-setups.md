@@ -53,7 +53,7 @@
 
 **止盈：** 回退后的 P1→原冲刺 P2，P3=K1 回调侧极值；`projectFibExtension` 得 TP1@1、TP2@1.272、TP3@1.414、TP4@1.618。目标定位只依据入场 K 及之前（开窗可在右缘发单，不必等入场后再创新高/低）。测量胜率只用 TP1，**是否达成**看入场后 K；图上标注 TP1–TP4，线段覆盖入场 K→离场 K。
 
-**实现：** [classify-second-entry.md](../spec/classify-second-entry.md)；[classify-swing-trend.md](../spec/classify-swing-trend.md) 仍只挂 `H2`/`L2`（不读 `entryCount`）；测量见 [measure-second-entry.md](../spec/measure-second-entry.md)。Review 侧栏 `H/L` 数字把 `entryCount` 传给 classify 与 measure。
+**实现：** [classify-second-entry.md](../spec/classify-second-entry.md)；[classify-swing-trend.md](../spec/classify-swing-trend.md) 仍只挂 `H2`/`L2`（不读 `entryCount`）；测量见 [measure-second-entry.md](../spec/measure-second-entry.md)。成交后默认意见组是 `secondEntryJudges`（破线、再测、反转、高潮、下一次同向 H2/L2、趋势 K、信号 K、内包、十字星）。Review 侧栏 `H/L` 数字把 `entryCount` 传给 classify 与 measure。
 
 ---
 

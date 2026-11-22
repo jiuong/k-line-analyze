@@ -22,7 +22,7 @@ function measureSecondEntry(
 ): SetupReport;
 ```
 
-除 `judges` 外，`options` 传给 `classifySecondEntry`（默认 `entryCount=2`、majorSpan=2、entrySpan=1）。`judges` 只挂到 candidate 的 `manager`，`scanTrade` 不执行它。协议见 [setup-measure.md](setup-measure.md#成交后管理)。
+除 `judges` 外，`options` 传给 `classifySecondEntry`（默认 `entryCount=2`、majorSpan=2、entrySpan=1）。省略 `judges` 时用 `secondEntryJudges`：趋势线突破、极值再测、反转信号、高潮、二次入场、趋势 K、信号 K、内包 K、十字星。传入的数组会替换这一组，空数组表示不提交意见。`judges` 挂到 candidate 的 `manager` 后，成交到离场前的每根已收盘 K 都会执行。计划 Entry、Stop、TP1 不变。胜负按管理后的止损、减仓和加仓。协议见 [setup-measure.md](setup-measure.md#成交后管理)。
 
 ## 规则
 

@@ -304,8 +304,8 @@ Order: batch 0 resolution, then batches 1–3. Tasks inside a batch do not depen
 | ID | Task | Status | Notes |
 |----|------|--------|-------|
 | spec-resolve-trade-conflict | Cycle, opinion, four steps, and resolution rules | done | `docs/spec/resolve-trade-conflict.md`. No accuracy weights. Linear unavailable |
-| impl-resolve-trade-conflict | Resolve synthetic opinions into `TradeAction[]` | done | `src/strategy/resolveTradeConflict.ts`. Does not read bars or call `classify*` |
-| util-cycle-snapshot | Form and edge location of the last bar | done | `src/strategy/cycleSnapshot.ts`. Existing classifiers only. Edge band `0.25` |
+| impl-resolve-trade-conflict | Resolve synthetic opinions into `TradeAction[]` | done | One partial, the largest. Channel extreme can flatten. Against spike can flatten. No add in a range or when `size > 1` |
+| util-cycle-snapshot | Form and edge location of the last bar | done | `src/strategy/cycleSnapshot.ts`. Existing classifiers only. Edge band `0.25`. `side` from bull/bear labels |
 | util-reversal-sequence | Four reversal steps on the closed prefix | done | `src/strategy/reversalSequence.ts`. A new with-trend extreme clears all four |
 | spec-trade-judge | Judges return opinions; `TradeManageBar.position` | done | `docs/spec/trade-judge.md`. Concrete judges are `docs/spec/judge-*.md` |
 | util-judge-context | Relation, same position, decisive bar, tighter stop | done | `src/strategy/judgeContext.ts`. Also `entrySetup` and `isJudgedBar`. No `classify*` |
@@ -319,7 +319,9 @@ Order: batch 0 resolution, then batches 1–3. Tasks inside a batch do not depen
 | impl-judge-trendline-break | Tighten after a countertrend line break | done | Factory. `against` tightens. `with` is `[]`. Not an exit |
 | impl-judge-climax | Partial on three consecutive trend bars | done | Bar path only. `with` is `partial`. `against` is `[]` |
 | impl-judge-reversal-signal | Exit opinion on a three-bar reversal | done | `against` is an `exit` opinion. K3 alone does not flatten |
-| impl-judge-second-entry | Add on a with-trend second entry | done | Default H2/L2. `against` is `[]` |
+| impl-judge-second-entry | Add on a with-trend second entry | done | Default H2/L2. Add only on the break bar, at the `Entry` price. A later confirmation does not chase |
+| wire-second-entry-judges | Default post-fill judges for H2/L2 | done | `secondEntryJudges` on omitted `measureSecondEntry` judges. Nine judges. Linear unavailable |
+| apply-second-entry-judges | Run the manager on each open bar | done | `scanTrade` applies adjust, exit, and add after the fill. Score replay uses the same list. No manager keeps the planned outcome |
 | impl-judge-failed-breakout | Exit opinion when the matching failure is against the position | done | Same position. `against` is an `exit` opinion. `with` on `failed_breakout` is `[]` |
 | impl-judge-breakout-pullback | Add or exit opinion on the matching pullback | done | Factory. Same position. `with` adds. `against` is an `exit` opinion |
 | impl-judge-wedge | Exit opinion when the matching wedge is against the position | done | Factory. `against` is an `exit` opinion. A different position is `[]` |
