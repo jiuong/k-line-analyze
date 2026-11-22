@@ -65,7 +65,7 @@ describe("scoreEntrySetups", () => {
     expect(report.trades).toHaveLength(1);
     expect(report.trades[0]?.outcome).toBe("win");
     expect(report.stats.winRate).toBe(1);
-    expect(report.stats.avgPayoffRatio).toBe(2);
+    expect(report.stats.avgPayoffRatio).toBeNull();
     expect(report.stats.expectancy).toBe(2);
   });
 

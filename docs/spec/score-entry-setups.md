@@ -66,9 +66,9 @@ function scoreEntrySetups(
 
 `open` 与 `unfilled` 不进三项比率。
 
-- 胜率 = `wins / (wins + losses)`，没有已决交易时为 `null`
-- 盈亏比 = 盈利单计划 `reward/risk` 的平均。没有盈利单时为 `null`
-- 数学期望 = 已决交易的平均实现 R。盈利加 `rewardRisk`，亏损加 `-1`。全亏时为 `-1`
+- 胜率 = `wins / (wins + losses)`，没有已决交易时为 `null`。已离场单的总盈亏大于 0 记盈，否则记亏
+- 盈亏比 = 盈利单平均实际 R / 亏损单平均实际 R 的绝对值。缺盈利或缺亏损时为 `null`
+- 数学期望 = 已离场单实际 R 的平均。实际 R 是总盈亏 / 初始风险。没有成交明细时，盈利用计划 `rewardRisk`，亏损用 `-1`
 
 `SetupStats.avgRewardRisk` 不变。比率在 `scoreTradeStats`。
 

@@ -510,12 +510,15 @@ export type ScoreTradeStats = {
   unfilled: number;
   /** `wins / (wins + losses)`. Null when nothing is decided. */
   winRate: number | null;
-  /** Mean planned reward/risk of winning trades. Null when there is no win. */
+  /**
+   * Mean realized R of winners divided by the mean absolute realized R of losers.
+   * Null when either side is missing.
+   */
   avgPayoffRatio: number | null;
   /**
-   * Mean realized R of decided trades: a win adds `rewardRisk`, a loss adds `-1`.
-   * Null when nothing is decided. A winning trade with a null ratio is left out
-   * of this average and out of `avgPayoffRatio`.
+   * Mean realized R of decided trades. Null when none have a finite R.
+   * A closed trade with exit marks uses cash PnL / initial risk. Otherwise a win
+   * uses planned `rewardRisk` and a loss uses `-1`.
    */
   expectancy: number | null;
 };
@@ -531,21 +534,25 @@ export function scoreTradeStats(trades: readonly SetupTrade[]): ScoreTradeStats 
   let unfilled = 0;
   let winRrSum = 0;
   let winRrCount = 0;
+  let lossRrSum = 0;
+  let lossRrCount = 0;
   let realized = 0;
   let realizedCount = 0;
   for (const trade of trades) {
-    if (trade.outcome === "win") {
-      wins += 1;
-      if (trade.rewardRisk !== null && Number.isFinite(trade.rewardRisk)) {
-        winRrSum += trade.rewardRisk;
-        winRrCount += 1;
-        realized += trade.rewardRisk;
-        realizedCount += 1;
-      }
-    } else if (trade.outcome === "loss") {
-      losses += 1;
-      realized -= 1;
+    if (trade.outcome === "win" || trade.outcome === "loss") {
+      if (trade.outcome === "win") wins += 1;
+      else losses += 1;
+      const r = realizedR(trade);
+      if (r === null) continue;
+      realized += r;
       realizedCount += 1;
+      if (trade.outcome === "win") {
+        winRrSum += r;
+        winRrCount += 1;
+      } else {
+        lossRrSum += Math.abs(r);
+        lossRrCount += 1;
+      }
     } else if (trade.outcome === "open") {
       open += 1;
     } else {
@@ -553,6 +560,9 @@ export function scoreTradeStats(trades: readonly SetupTrade[]): ScoreTradeStats 
     }
   }
   const decided = wins + losses;
+  const payoff = winRrCount === 0 || lossRrCount === 0
+    ? null
+    : (winRrSum / winRrCount) / (lossRrSum / lossRrCount);
   return {
     count: trades.length,
     filled: wins + losses + open,
@@ -561,7 +571,34 @@ export function scoreTradeStats(trades: readonly SetupTrade[]): ScoreTradeStats 
     open,
     unfilled,
     winRate: decided === 0 ? null : wins / decided,
-    avgPayoffRatio: winRrCount === 0 ? null : winRrSum / winRrCount,
+    avgPayoffRatio: payoff,
     expectancy: realizedCount === 0 ? null : realized / realizedCount,
   };
+}
+
+/** Closed-trade cash PnL. Long is proceeds minus cost; short is the reverse. */
+function positionPnl(direction: SetupDirection, entryNotional: number, exitNotional: number): number {
+  return direction === "up" ? exitNotional - entryNotional : entryNotional - exitNotional;
+}
+
+/**
+ * Realized R of a closed trade. Exit marks use cash PnL / initial risk.
+ * Without them, a win uses planned `rewardRisk` and a loss uses `-1`.
+ */
+function realizedR(trade: SetupTrade): number | null {
+  const exited = trade.sizeMarks.some((mark) => mark.kind === "exit");
+  if (!exited) {
+    if (trade.outcome === "win") {
+      return trade.rewardRisk !== null && Number.isFinite(trade.rewardRisk) ? trade.rewardRisk : null;
+    }
+    return -1;
+  }
+  if (!(trade.risk > 0)) return null;
+  let entryNotional = trade.entry;
+  let exitNotional = 0;
+  for (const mark of trade.sizeMarks) {
+    if (mark.kind === "add") entryNotional += mark.price * mark.size;
+    else exitNotional += mark.price * mark.size;
+  }
+  return positionPnl(trade.direction, entryNotional, exitNotional) / trade.risk;
 }

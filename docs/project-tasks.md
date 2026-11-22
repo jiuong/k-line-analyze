@@ -285,8 +285,9 @@ No Linear parent — Linear MCP was unauthenticated. Each entry function is repl
 | ui-score-page | Config form and sortable result table | done | `web/score.html`. Review chart unchanged |
 | ui-score-judges | Score page zones and optional Second entry judges | done | Neck checkboxes. Default nine judges. Empty list attaches none. Linear unavailable |
 | score-progress | Score progress, fail-fast, and one-pass entries | done | Progress bar. Thrown cell stops the job. One classify per window. Linear unavailable |
+| score-net-pnl | Judge a closed trade by cash PnL | done | Flat remainder is a win only when total PnL is positive. Expectancy uses realized R. Linear unavailable |
 
-Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress`.
+Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl`.
 
 ## Parent: Judge 封装
 

@@ -464,6 +464,39 @@ describe("scoreTradeStats", () => {
     expect(stats.expectancy).toBe(-1);
   });
 
+  it("uses cash PnL over initial risk when the trade has exit marks", () => {
+    const mark = (
+      index: number,
+      price: number,
+      size: number,
+      remaining: number,
+    ): SetupTrade["sizeMarks"][number] => ({
+      time: time(index),
+      kind: "exit",
+      price,
+      size,
+      remaining,
+      averageEntry: 10,
+    });
+    const stats = scoreTradeStats([
+      trade({
+        basis: "a",
+        outcome: "win",
+        rewardRisk: 2,
+        sizeMarks: [mark(1, 12, 0.5, 0.5), mark(2, 10, 0.5, 0)],
+      }),
+      trade({
+        basis: "a",
+        outcome: "loss",
+        rewardRisk: 2,
+        sizeMarks: [mark(2, 9, 1, 0)],
+      }),
+    ]);
+    expect(stats.winRate).toBe(0.5);
+    expect(stats.avgPayoffRatio).toBe(1);
+    expect(stats.expectancy).toBe(0);
+  });
+
   it("copies the candidate identity onto a position", () => {
     expect(
       tradePositionFromCandidate({
