@@ -289,6 +289,18 @@ table.score th {
   cursor: pointer;
 }
 
+table.score th.plain {
+  cursor: default;
+}
+
+table.score tr.pinned td {
+  background: #1c2430;
+}
+
+table.score button.pin {
+  padding: 2px 8px;
+}
+
 table.score .empty {
   color: #8b949e;
 }

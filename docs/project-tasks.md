@@ -287,8 +287,9 @@ No Linear parent — Linear MCP was unauthenticated. Each entry function is repl
 | score-progress | Score progress, fail-fast, and one-pass entries | done | Progress bar. Thrown cell stops the job. One classify per window. Linear unavailable |
 | score-net-pnl | Judge a closed trade by cash PnL | done | Flat remainder is a win only when total PnL is positive. Expectancy uses realized R. Linear unavailable |
 | score-entry-count | Optional Second entry count on the score page | done | Dropdown 1–3, default 2. Other functions reject `entryCount`. Linear unavailable |
+| score-pin-rows | Pin score rows for option comparison | done | Pinned snapshots stay above the next run and show the checkbox text. Linear unavailable |
 
-Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count`.
+Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows`.
 
 ## Parent: Judge 封装
 

@@ -1,7 +1,12 @@
 import { datetimeLocalToUnix } from "../src/page/queryTime.js";
 import {
   formatScoreRange,
-  sortScoreRows,
+  formatScoreSetup,
+  mergePinnedScoreRows,
+  pinScoreRow,
+  scoreLiveKey,
+  unpinScoreRow,
+  type PinnedScoreRow,
   type ScoreMetric,
   type ScoreSortDirection,
   type ScoreSortKey,
@@ -52,7 +57,17 @@ const COUNTS: { field: "count" | "wins" | "losses" | "open" | "unfilled"; label:
 type TableColumn =
   | { kind: "sort"; key: ScoreSortKey; label: string }
   | { kind: "count"; field: (typeof COUNTS)[number]["field"]; label: string }
-  | { kind: "error"; label: string };
+  | { kind: "setup"; label: string }
+  | { kind: "error"; label: string }
+  | { kind: "pin"; label: string };
+
+type ScoreRequest = {
+  symbols: string[];
+  timeframes: string[];
+  ranges: { from: number; to?: number }[];
+  functions: { id: ScoreFunctionId; target?: TakeProfitName; judges?: ScoreJudgeId[]; entryCount?: number }[];
+  overlap: { partial: boolean; nested: boolean; outer: boolean };
+};
 
 const DIMENSIONS: { key: ScoreSortKey; label: string }[] = [
   { key: "symbol", label: "品种" },
@@ -72,6 +87,9 @@ const head = document.querySelector<HTMLElement>("#score-head");
 const body = document.querySelector<HTMLElement>("#score-body");
 
 let rows: ScoreTableRow[] = [];
+let pinned: PinnedScoreRow[] = [];
+let runId = "";
+let runRequest: ScoreRequest | null = null;
 let sortKey: ScoreSortKey = "symbol";
 let sortDirection: ScoreSortDirection = "asc";
 let pollTimer = 0;
@@ -262,16 +280,14 @@ async function startJob(): Promise<void> {
     statusEl!.textContent = payload.error ?? response.statusText;
     return;
   }
+  runId = payload.id;
+  runRequest = request;
+  rows = [];
+  renderTable();
   await poll(payload.id);
 }
 
-function readRequest(): {
-  symbols: string[];
-  timeframes: string[];
-  ranges: { from: number; to?: number }[];
-  functions: { id: ScoreFunctionId; target?: TakeProfitName; judges?: ScoreJudgeId[]; entryCount?: number }[];
-  overlap: { partial: boolean; nested: boolean; outer: boolean };
-} {
+function readRequest(): ScoreRequest {
   const symbols = selected(symbolSelect!);
   const timeframes = selected(timeframeSelect!);
   const functionIds = checkedFunctions();
@@ -343,7 +359,7 @@ async function poll(id: string): Promise<void> {
     statusEl!.textContent = payload.error ?? response.statusText;
     return;
   }
-  rows = (payload.rows ?? []).map(toTableRow);
+  rows = (payload.rows ?? []).map((row) => toTableRow(row, runRequest));
   renderTable();
   const total = payload.total && payload.total > 0 ? payload.total : rows.length;
   const done = rows.length;
@@ -370,12 +386,19 @@ function showProgress(done: number, total: number, text: string): void {
   statusEl!.textContent = text;
 }
 
-function toTableRow(row: ScoreApiRow): ScoreTableRow {
+function toTableRow(row: ScoreApiRow, request: ScoreRequest | null): ScoreTableRow {
+  const chosen = request?.functions.find((item) => item.id === row.functionId);
   return {
     symbol: row.symbol,
     timeframe: row.timeframe,
     range: formatScoreRange(row.from, row.to),
     functionId: row.functionLabel || row.functionId,
+    setup: formatScoreSetup({
+      overlap: request?.overlap ?? { partial: false, nested: false, outer: false },
+      ...(chosen?.target !== undefined ? { target: chosen.target } : {}),
+      ...(chosen?.entryCount !== undefined ? { entryCount: chosen.entryCount } : {}),
+      ...(chosen?.judges !== undefined ? { judges: chosen.judges } : {}),
+    }),
     count: row.count ?? 0,
     wins: row.wins ?? 0,
     losses: row.losses ?? 0,
@@ -392,18 +415,23 @@ function renderTable(): void {
   const metrics = selectedMetrics();
   const columns: TableColumn[] = [
     ...DIMENSIONS.map((column) => ({ kind: "sort" as const, key: column.key, label: column.label })),
+    { kind: "setup", label: "条件" },
     ...COUNTS.map((column) => ({ kind: "count" as const, field: column.field, label: column.label })),
     ...metrics.map((metric) => ({ kind: "sort" as const, key: metric, label: METRIC_LABELS[metric] })),
   ];
-  if (rows.some((row) => row.error)) {
+  if (rows.some((row) => row.error) || pinned.some((row) => row.error)) {
     columns.push({ kind: "error", label: "错误" });
   }
-  const visible = sortScoreRows(rows, sortKey, sortDirection);
+  columns.push({ kind: "pin", label: "固定" });
+  const pinnedKeys = new Set(pinned.map((item) => item.sourceKey));
+  const live = rows.filter((row) => !pinnedKeys.has(scoreLiveKey(runId, row)));
+  const visible = mergePinnedScoreRows(pinned, live, sortKey, sortDirection);
   const header = document.createElement("tr");
   for (const column of columns) {
     const cell = document.createElement("th");
     if (column.kind !== "sort") {
       cell.textContent = column.label;
+      cell.classList.add("plain");
       header.append(cell);
       continue;
     }
@@ -434,9 +462,13 @@ function renderTable(): void {
   body!.replaceChildren(
     ...visible.map((row) => {
       const tr = document.createElement("tr");
+      const sourceKey = pinnedSourceKey(row);
+      if (sourceKey) tr.className = "pinned";
       for (const column of columns) {
         const cell = document.createElement("td");
-        if (column.kind === "error") cell.textContent = row.error ?? "";
+        if (column.kind === "pin") cell.append(pinButton(row, sourceKey));
+        else if (column.kind === "setup") cell.textContent = row.setup ?? "";
+        else if (column.kind === "error") cell.textContent = row.error ?? "";
         else if (column.kind === "count") cell.textContent = String(row[column.field]);
         else cell.textContent = cellText(row, column.key);
         tr.append(cell);
@@ -444,6 +476,36 @@ function renderTable(): void {
       return tr;
     }),
   );
+}
+
+function pinnedSourceKey(row: ScoreTableRow): string {
+  if (!("sourceKey" in row)) return "";
+  const value = (row as PinnedScoreRow).sourceKey;
+  return typeof value === "string" ? value : "";
+}
+
+function pinButton(row: ScoreTableRow, sourceKey: string): HTMLButtonElement | string {
+  if (sourceKey) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pin";
+    button.textContent = "取消固定";
+    button.addEventListener("click", () => {
+      pinned = unpinScoreRow(pinned, sourceKey);
+      renderTable();
+    });
+    return button;
+  }
+  if (row.error) return "";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "pin";
+  button.textContent = "固定";
+  button.addEventListener("click", () => {
+    pinned = pinScoreRow(pinned, row, scoreLiveKey(runId, row));
+    renderTable();
+  });
+  return button;
 }
 
 function cellText(row: ScoreTableRow, key: ScoreSortKey): string {
