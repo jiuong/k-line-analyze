@@ -1,5 +1,11 @@
 import { datetimeLocalToUnix } from "../src/page/queryTime.js";
 import {
+  parseScoreRanges,
+  SCORE_RANGE_STORAGE_KEY,
+  serializeScoreRanges,
+  type ScoreRangeDraft,
+} from "../src/page/scoreRanges.js";
+import {
   formatScoreRange,
   formatScoreSetup,
   mergePinnedScoreRows,
@@ -108,7 +114,7 @@ if (
   throw new Error("score page is missing a control");
 }
 
-addRangeRow();
+restoreRanges();
 renderFunctions();
 document.querySelector("#add-range")?.addEventListener("click", () => {
   addRangeRow();
@@ -224,7 +230,41 @@ function renderFunctions(): void {
   }
 }
 
-function addRangeRow(): void {
+function restoreRanges(): void {
+  const stored = readStoredRanges();
+  if (stored.length === 0) {
+    addRangeRow();
+    return;
+  }
+  for (const range of stored) addRangeRow(range);
+}
+
+function readStoredRanges(): ScoreRangeDraft[] {
+  try {
+    return parseScoreRanges(localStorage.getItem(SCORE_RANGE_STORAGE_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function saveRanges(): void {
+  const ranges: ScoreRangeDraft[] = [];
+  const nodes = rangeList!.querySelectorAll<HTMLElement>(".range-row");
+  for (let index = 0; index < nodes.length; index += 1) {
+    const row = nodes[index]!;
+    ranges.push({
+      from: row.querySelector<HTMLInputElement>("[data-role=from]")!.value,
+      to: row.querySelector<HTMLInputElement>("[data-role=to]")!.value,
+    });
+  }
+  try {
+    localStorage.setItem(SCORE_RANGE_STORAGE_KEY, serializeScoreRanges(ranges));
+  } catch {
+    // Private mode can reject storage. The fields still keep the current values.
+  }
+}
+
+function addRangeRow(initial?: ScoreRangeDraft): void {
   const row = document.createElement("div");
   row.className = "range-row";
   const from = document.createElement("input");
@@ -233,12 +273,19 @@ function addRangeRow(): void {
   const to = document.createElement("input");
   to.type = "datetime-local";
   to.dataset.role = "to";
+  if (initial) {
+    from.value = initial.from;
+    to.value = initial.to;
+  }
+  from.addEventListener("change", saveRanges);
+  to.addEventListener("change", saveRanges);
   const remove = document.createElement("button");
   remove.type = "button";
   remove.textContent = "删除";
   remove.addEventListener("click", () => {
     if (rangeList!.querySelectorAll(".range-row").length === 1) return;
     row.remove();
+    saveRanges();
   });
   const fromLabel = document.createElement("label");
   fromLabel.textContent = "从";
@@ -259,11 +306,12 @@ async function startJob(): Promise<void> {
     statusEl!.textContent = err instanceof Error ? err.message : String(err);
     return;
   }
+  saveRanges();
   const total = request.symbols.length
     * request.timeframes.length
     * request.ranges.length
     * request.functions.length;
-  showProgress(0, total, `考核 0/${total}`);
+  showProgress(0, total, `考核 0/${total} · 计算中`, true);
   let response: Response;
   try {
     response = await fetch("/api/score", {
@@ -366,7 +414,8 @@ async function poll(id: string): Promise<void> {
   if (payload.status === "running") {
     const latest = rows[rows.length - 1];
     const note = latest?.error === "no bars" ? "无 K 线 · " : "";
-    showProgress(done, total, `${note}考核 ${done}/${total}`);
+    const computing = done === 0 ? " · 计算中" : "";
+    showProgress(done, total, `${note}考核 ${done}/${total}${computing}`, done === 0);
     pollTimer = window.setTimeout(() => {
       void poll(id);
     }, 1000);
@@ -379,10 +428,11 @@ async function poll(id: string): Promise<void> {
   showProgress(total, total, "考核完成");
 }
 
-function showProgress(done: number, total: number, text: string): void {
+function showProgress(done: number, total: number, text: string, waiting = false): void {
   bar!.hidden = false;
   bar!.max = Math.max(total, 1);
-  bar!.value = Math.min(done, bar!.max);
+  if (waiting) bar!.removeAttribute("value");
+  else bar!.value = Math.min(done, bar!.max);
   statusEl!.textContent = text;
 }
 
