@@ -1,5 +1,13 @@
 import { datetimeLocalToUnix } from "../src/page/queryTime.js";
 import {
+  appendScoreHistory,
+  deleteScoreHistory,
+  parseScoreHistory,
+  SCORE_HISTORY_STORAGE_KEY,
+  serializeScoreHistory,
+  type ScoreHistoryEntry,
+} from "../src/page/scoreHistory.js";
+import {
   joinScoreTime,
   parseScoreRanges,
   SCORE_MINUTES,
@@ -94,14 +102,22 @@ const statusEl = document.querySelector<HTMLElement>("#status");
 const bar = document.querySelector<HTMLProgressElement>("#score-bar");
 const head = document.querySelector<HTMLElement>("#score-head");
 const body = document.querySelector<HTMLElement>("#score-body");
+const historyHost = document.querySelector<HTMLElement>("#score-history");
+const cancelButton = document.querySelector<HTMLButtonElement>("#cancel-score");
+const saveButton = document.querySelector<HTMLButtonElement>("#save-score");
 
 let rows: ScoreTableRow[] = [];
 let pinned: PinnedScoreRow[] = [];
+let history: ScoreHistoryEntry[] = [];
+let loadedRows: ScoreTableRow[] = [];
+let loadedId = "";
 let runId = "";
 let runRequest: ScoreRequest | null = null;
+let scoring = false;
 let sortKey: ScoreSortKey = "symbol";
 let sortDirection: ScoreSortDirection = "asc";
 let pollTimer = 0;
+let pollToken = 0;
 
 if (
   !form ||
@@ -112,12 +128,16 @@ if (
   !statusEl ||
   !bar ||
   !head ||
-  !body
+  !body ||
+  !historyHost ||
+  !cancelButton ||
+  !saveButton
 ) {
   throw new Error("score page is missing a control");
 }
 
 restoreRanges();
+restoreHistory();
 renderFunctions();
 document.querySelector("#add-range")?.addEventListener("click", () => {
   addRangeRow();
@@ -128,6 +148,12 @@ document.querySelector("#metrics")?.addEventListener("change", () => {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   void startJob();
+});
+cancelButton.addEventListener("click", () => {
+  void cancelJob(true);
+});
+saveButton.addEventListener("click", () => {
+  saveCurrent();
 });
 
 void loadCatalog();
@@ -288,8 +314,119 @@ function addRangeRow(initial?: ScoreRangeDraft): void {
   rangeList!.append(row);
 }
 
-async function startJob(): Promise<void> {
+function restoreHistory(): void {
+  try {
+    history = parseScoreHistory(localStorage.getItem(SCORE_HISTORY_STORAGE_KEY));
+  } catch {
+    history = [];
+  }
+  const latest = history[history.length - 1];
+  if (!latest) return;
+  loadedId = latest.id;
+  loadedRows = latest.rows;
+  renderHistory();
+}
+
+function persistHistory(): void {
+  try {
+    localStorage.setItem(SCORE_HISTORY_STORAGE_KEY, serializeScoreHistory(history));
+  } catch {
+    // Private mode can reject storage. The in-memory list still updates.
+  }
+}
+
+function renderHistory(): void {
+  historyHost!.replaceChildren(
+    ...history.map((entry) => {
+      const item = document.createElement("div");
+      item.className = "entry";
+      const load = document.createElement("button");
+      load.type = "button";
+      load.textContent = `${formatSavedAt(entry.savedAt)} · ${entry.rows.length} 行`;
+      if (entry.id === loadedId) load.classList.add("is-current");
+      load.addEventListener("click", () => {
+        loadedId = entry.id;
+        loadedRows = entry.rows;
+        renderHistory();
+        renderTable();
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "删除";
+      remove.addEventListener("click", () => {
+        history = deleteScoreHistory(history, entry.id);
+        persistHistory();
+        if (loadedId === entry.id) {
+          loadedId = "";
+          loadedRows = [];
+        }
+        renderHistory();
+        renderTable();
+      });
+      item.append(load, remove);
+      return item;
+    }),
+  );
+}
+
+function formatSavedAt(savedAt: string): string {
+  return savedAt.replace("T", " ").replace(/:\d{2}(?:\.\d+)?Z$/, "");
+}
+
+function rowsToSave(): ScoreTableRow[] {
+  const pinnedKeys = new Set(pinned.map((item) => item.sourceKey));
+  const live = rows.filter((row) => !pinnedKeys.has(scoreLiveKey(runId, row)));
+  return [...pinned, ...live].map((row) => ({
+    symbol: row.symbol,
+    timeframe: row.timeframe,
+    range: row.range,
+    functionId: row.functionId,
+    count: row.count,
+    wins: row.wins,
+    losses: row.losses,
+    open: row.open,
+    unfilled: row.unfilled,
+    winRate: row.winRate,
+    expectancy: row.expectancy,
+    avgPayoffRatio: row.avgPayoffRatio,
+    ...(row.setup !== undefined ? { setup: row.setup } : {}),
+    ...(row.error !== undefined ? { error: row.error } : {}),
+  }));
+}
+
+function saveCurrent(): void {
+  const snapshot = rowsToSave();
+  if (snapshot.length === 0) {
+    statusEl!.textContent = "没有可保存的结果";
+    return;
+  }
+  history = appendScoreHistory(history, snapshot, new Date().toISOString(), crypto.randomUUID());
+  persistHistory();
+  renderHistory();
+  statusEl!.textContent = "已保存";
+}
+
+function setScoring(active: boolean): void {
+  scoring = active;
+  cancelButton!.hidden = !active;
+}
+
+async function cancelJob(announce: boolean): Promise<void> {
+  const id = runId;
+  pollToken += 1;
   window.clearTimeout(pollTimer);
+  setScoring(false);
+  if (announce) showProgress(rows.length, Number(bar!.max) || 1, "已取消");
+  if (!id) return;
+  try {
+    await fetch(`/api/score/${id}`, { method: "DELETE" });
+  } catch {
+    // The page already stopped. The worker stops when the DELETE lands.
+  }
+}
+
+async function startJob(): Promise<void> {
+  if (scoring) await cancelJob(false);
   let request: ReturnType<typeof readRequest>;
   try {
     request = readRequest();
@@ -323,7 +460,9 @@ async function startJob(): Promise<void> {
   runRequest = request;
   rows = [];
   renderTable();
-  await poll(payload.id);
+  setScoring(true);
+  pollToken += 1;
+  await poll(payload.id, pollToken);
 }
 
 function readRequest(): ScoreRequest {
@@ -421,11 +560,13 @@ function readRanges(): { from: number; to?: number }[] {
   return ranges;
 }
 
-async function poll(id: string): Promise<void> {
+async function poll(id: string, token: number): Promise<void> {
   let response: Response;
   try {
     response = await fetch(`/api/score/${id}`);
   } catch (err) {
+    if (token !== pollToken) return;
+    setScoring(false);
     statusEl!.textContent = err instanceof Error ? err.message : String(err);
     return;
   }
@@ -435,7 +576,9 @@ async function poll(id: string): Promise<void> {
     rows?: ScoreApiRow[];
     error?: string;
   };
+  if (token !== pollToken) return;
   if (!response.ok) {
+    setScoring(false);
     statusEl!.textContent = payload.error ?? response.statusText;
     return;
   }
@@ -449,8 +592,13 @@ async function poll(id: string): Promise<void> {
     const computing = done === 0 ? " · 计算中" : "";
     showProgress(done, total, `${note}考核 ${done}/${total}${computing}`, done === 0);
     pollTimer = window.setTimeout(() => {
-      void poll(id);
+      void poll(id, token);
     }, 1000);
+    return;
+  }
+  setScoring(false);
+  if (payload.status === "cancelled") {
+    showProgress(done, total, "已取消");
     return;
   }
   if (payload.status === "error") {
@@ -501,13 +649,13 @@ function renderTable(): void {
     ...COUNTS.map((column) => ({ kind: "count" as const, field: column.field, label: column.label })),
     ...metrics.map((metric) => ({ kind: "sort" as const, key: metric, label: METRIC_LABELS[metric] })),
   ];
-  if (rows.some((row) => row.error) || pinned.some((row) => row.error)) {
+  if (rows.some((row) => row.error) || pinned.some((row) => row.error) || loadedRows.some((row) => row.error)) {
     columns.push({ kind: "error", label: "错误" });
   }
   columns.push({ kind: "pin", label: "固定" });
   const pinnedKeys = new Set(pinned.map((item) => item.sourceKey));
   const live = rows.filter((row) => !pinnedKeys.has(scoreLiveKey(runId, row)));
-  const visible = mergePinnedScoreRows(pinned, live, sortKey, sortDirection);
+  const visible = [...loadedRows, ...mergePinnedScoreRows(pinned, live, sortKey, sortDirection)];
   const header = document.createElement("tr");
   for (const column of columns) {
     const cell = document.createElement("th");
@@ -542,10 +690,11 @@ function renderTable(): void {
     return;
   }
   body!.replaceChildren(
-    ...visible.map((row) => {
+    ...visible.map((row, index) => {
       const tr = document.createElement("tr");
       const sourceKey = pinnedSourceKey(row);
-      if (sourceKey) tr.className = "pinned";
+      if (index < loadedRows.length) tr.className = "saved";
+      else if (sourceKey) tr.className = "pinned";
       for (const column of columns) {
         const cell = document.createElement("td");
         if (column.kind === "pin") cell.append(pinButton(row, sourceKey));

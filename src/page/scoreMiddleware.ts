@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { sendJson } from "./sendJson.js";
 import { parseScoreRequest, scoreJobTotal, type ScoreJobRequest } from "./scoreJob.js";
 import {
+  cancelScoreJob,
   createScoreJob,
   getScoreJob,
   launchScoreWorker,
@@ -41,7 +42,7 @@ export async function handleScoreHttp(
     return true;
   }
 
-  if (req.method !== "GET") {
+  if (req.method !== "GET" && req.method !== "DELETE") {
     sendJson(res, 405, { error: "method not allowed" });
     return true;
   }
@@ -50,19 +51,38 @@ export async function handleScoreHttp(
     sendJson(res, 404, { error: "score job not found" });
     return true;
   }
+  if (req.method === "DELETE") {
+    const cancelled = cancelScoreJob(id);
+    if (!cancelled) {
+      sendJson(res, 404, { error: "score job not found" });
+      return true;
+    }
+    sendJson(res, 200, jobBody(cancelled));
+    return true;
+  }
   const job = getScoreJob(id);
   if (!job) {
     sendJson(res, 404, { error: "score job not found" });
     return true;
   }
-  sendJson(res, 200, {
+  sendJson(res, 200, jobBody(job));
+  return true;
+}
+
+function jobBody(job: ScoreJobState): {
+  id: string;
+  status: ScoreJobState["status"];
+  total: number;
+  rows: ScoreJobState["rows"];
+  error?: string;
+} {
+  return {
     id: job.id,
     status: job.status,
     total: job.total,
     rows: job.rows,
     ...(job.error !== undefined ? { error: job.error } : {}),
-  });
-  return true;
+  };
 }
 
 function readBody(req: IncomingMessage): Promise<string> {

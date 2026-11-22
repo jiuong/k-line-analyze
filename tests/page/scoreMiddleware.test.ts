@@ -106,6 +106,33 @@ describe("handleScoreHttp", () => {
     expect(fetched.json().rows?.[0]?.symbol).toBe("EURUSD");
   });
 
+  it("cancels a running job", async () => {
+    clearScoreJobs();
+    const launch: ScoreLauncher = () => {};
+    const created = mockRes();
+    const req = request("/api/score", "POST");
+    const pending = handleScoreHttp(req, created as unknown as ServerResponse, launch);
+    req.emit("data", Buffer.from(JSON.stringify(payload)));
+    req.emit("end");
+    await pending;
+    const id = created.json().id!;
+
+    const cancelled = mockRes();
+    await handleScoreHttp(
+      request(`/api/score/${id}`, "DELETE"),
+      cancelled as unknown as ServerResponse,
+    );
+    expect(cancelled.statusCode).toBe(200);
+    expect(cancelled.json().status).toBe("cancelled");
+
+    const fetched = mockRes();
+    await handleScoreHttp(
+      request(`/api/score/${id}`, "GET"),
+      fetched as unknown as ServerResponse,
+    );
+    expect(fetched.json().status).toBe("cancelled");
+  });
+
   it("404s an unknown job", async () => {
     const res = mockRes();
     await handleScoreHttp(

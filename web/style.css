@@ -221,6 +221,26 @@ body.score form {
   border-bottom: 1px solid #30363d;
 }
 
+.score-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+
+.score-history:empty {
+  display: none;
+}
+
+.score-history .entry {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.score-history button.is-current {
+  border-color: #3fb950;
+}
+
 .score-shoulder progress {
   flex: 1;
   min-width: 120px;
@@ -301,6 +321,10 @@ table.score th.plain {
 
 table.score tr.pinned td {
   background: #1c2430;
+}
+
+table.score tr.saved td {
+  background: #2a2418;
 }
 
 table.score button.pin {
