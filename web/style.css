@@ -259,6 +259,12 @@ body.score select[multiple] {
   align-items: end;
 }
 
+.time-parts {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
 .score-table-wrap {
   flex: 1;
   min-height: 0;

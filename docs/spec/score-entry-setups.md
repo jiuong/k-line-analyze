@@ -1,6 +1,6 @@
 # scoreEntrySetups
 
-Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`, `ui-score-judges`, `score-progress`, `score-entry-count`, `score-pin-rows`, `score-remember-ranges`.
+Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`, `ui-score-judges`, `score-progress`, `score-entry-count`, `score-pin-rows`, `score-remember-ranges`, `score-quarter-minutes`.
 
 考核每个入场测量函数自己的信号。函数之间各算各的。不拉行情，也不在评分页画 K 线。
 
@@ -81,7 +81,7 @@ function scoreEntrySetups(
 
 每一行是品种 + 周期 + 时间段 + 分析函数，并带笔数、胜、负、持仓、未成交和三项比率。加载时在 `from` 之前多取 300 根作为结构（`SCORE_WARMUP_BARS`）。
 
-页面是 [`web/score.html`](../../web/score.html)。复盘页不改画法，只加一个到评分页的链接。顶部是品种、周期和可增删的时间段。时间段写在浏览器本地，下次打开沿用上次的开始和结束。颈部是三个重叠勾选、分析函数勾选，以及勾选后才展开的子项：有档位的函数各自选 `TP1` / `TP2` / `TP3`，Second entry 另有次数 1、2、3（默认 2）和上述 9 个 judge，默认全选。胜率、数学期望、盈亏比的列开关也在颈部。肩部是开始考核、进度条和状态栏。进行中显示 `考核 3/12`。当前这一格还没算完时停在 `考核 0/N · 计算中`，进度条保持活动状态；整格算完才增加已完成数并写出该行。请求失败或任务 `error` 时停止轮询并写出错误。剩下的高度是结果表，只滚动表体，列头固定并可排序；数值空值在两种方向里都排在末尾。笔数、胜、负、持仓、未成交始终显示。没有已决交易时三项比率是 `—`。每一行有「条件」，写出当时勾中的重叠、止盈档、Second entry 次数和 judge。没有错误的行可以「固定」：快照留在表顶，不参与排序，下一次考核仍在，用来对照不同勾选。同一轮同一格再点是取消，不复制第二份。刷新页面后固定行消失。
+页面是 [`web/score.html`](../../web/score.html)。复盘页不改画法，只加一个到评分页的链接。顶部是品种、周期和可增删的时间段。时间段写在浏览器本地，下次打开沿用上次的开始和结束。分钟只能选 00、15、30、45。颈部是三个重叠勾选、分析函数勾选，以及勾选后才展开的子项：有档位的函数各自选 `TP1` / `TP2` / `TP3`，Second entry 另有次数 1、2、3（默认 2）和上述 9 个 judge，默认全选。胜率、数学期望、盈亏比的列开关也在颈部。肩部是开始考核、进度条和状态栏。进行中显示 `考核 3/12`。当前这一格还没算完时停在 `考核 0/N · 计算中`，进度条保持活动状态；整格算完才增加已完成数并写出该行。请求失败或任务 `error` 时停止轮询并写出错误。剩下的高度是结果表，只滚动表体，列头固定并可排序；数值空值在两种方向里都排在末尾。笔数、胜、负、持仓、未成交始终显示。没有已决交易时三项比率是 `—`。每一行有「条件」，写出当时勾中的重叠、止盈档、Second entry 次数和 judge。没有错误的行可以「固定」：快照留在表顶，不参与排序，下一次考核仍在，用来对照不同勾选。同一轮同一格再点是取消，不复制第二份。刷新页面后固定行消失。
 
 ## 错误
 

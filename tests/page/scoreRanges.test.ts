@@ -1,5 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { parseScoreRanges, serializeScoreRanges } from "../../src/page/scoreRanges.js";
+import {
+  joinScoreTime,
+  nearestScoreMinute,
+  parseScoreRanges,
+  serializeScoreRanges,
+  splitScoreTime,
+} from "../../src/page/scoreRanges.js";
+
+describe("splitScoreTime", () => {
+  it("keeps only 00, 15, 30, and 45", () => {
+    expect(nearestScoreMinute(52)).toBe("45");
+    expect(nearestScoreMinute(7)).toBe("00");
+    expect(nearestScoreMinute(8)).toBe("15");
+    expect(nearestScoreMinute(23)).toBe("30");
+    expect(splitScoreTime("2026-11-09T15:52")).toEqual({
+      date: "2026-11-09",
+      hour: "15",
+      minute: "45",
+    });
+    expect(joinScoreTime({ date: "2026-11-09", hour: "15", minute: "45" })).toBe(
+      "2026-11-09T15:45",
+    );
+    expect(joinScoreTime({ date: "", hour: "15", minute: "30" })).toBe("");
+    expect(joinScoreTime({ date: "2026-11-09", hour: "15", minute: "07" })).toBe(
+      "2026-11-09T15:00",
+    );
+  });
+});
 
 describe("parseScoreRanges", () => {
   it("restores the last start and end", () => {

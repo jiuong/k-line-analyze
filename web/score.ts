@@ -1,8 +1,11 @@
 import { datetimeLocalToUnix } from "../src/page/queryTime.js";
 import {
+  joinScoreTime,
   parseScoreRanges,
+  SCORE_MINUTES,
   SCORE_RANGE_STORAGE_KEY,
   serializeScoreRanges,
+  splitScoreTime,
   type ScoreRangeDraft,
 } from "../src/page/scoreRanges.js";
 import {
@@ -253,8 +256,8 @@ function saveRanges(): void {
   for (let index = 0; index < nodes.length; index += 1) {
     const row = nodes[index]!;
     ranges.push({
-      from: row.querySelector<HTMLInputElement>("[data-role=from]")!.value,
-      to: row.querySelector<HTMLInputElement>("[data-role=to]")!.value,
+      from: rangeTimeValue(row, "from"),
+      to: rangeTimeValue(row, "to"),
     });
   }
   try {
@@ -267,18 +270,6 @@ function saveRanges(): void {
 function addRangeRow(initial?: ScoreRangeDraft): void {
   const row = document.createElement("div");
   row.className = "range-row";
-  const from = document.createElement("input");
-  from.type = "datetime-local";
-  from.dataset.role = "from";
-  const to = document.createElement("input");
-  to.type = "datetime-local";
-  to.dataset.role = "to";
-  if (initial) {
-    from.value = initial.from;
-    to.value = initial.to;
-  }
-  from.addEventListener("change", saveRanges);
-  to.addEventListener("change", saveRanges);
   const remove = document.createElement("button");
   remove.type = "button";
   remove.textContent = "删除";
@@ -289,10 +280,10 @@ function addRangeRow(initial?: ScoreRangeDraft): void {
   });
   const fromLabel = document.createElement("label");
   fromLabel.textContent = "从";
-  fromLabel.append(from);
+  fromLabel.append(timeParts("from", initial?.from ?? ""));
   const toLabel = document.createElement("label");
   toLabel.textContent = "到";
-  toLabel.append(to);
+  toLabel.append(timeParts("to", initial?.to ?? ""));
   row.append(fromLabel, toLabel, remove);
   rangeList!.append(row);
 }
@@ -374,13 +365,54 @@ function readRequest(): ScoreRequest {
   };
 }
 
+function timeParts(role: "from" | "to", value: string): HTMLElement {
+  const parts = splitScoreTime(value);
+  const wrap = document.createElement("span");
+  wrap.className = "time-parts";
+  const date = document.createElement("input");
+  date.type = "date";
+  date.dataset.role = `${role}-date`;
+  date.value = parts.date;
+  const hour = document.createElement("select");
+  hour.dataset.role = `${role}-hour`;
+  hour.setAttribute("aria-label", "时");
+  for (let index = 0; index < 24; index += 1) {
+    const option = document.createElement("option");
+    option.value = String(index).padStart(2, "0");
+    option.textContent = option.value;
+    hour.append(option);
+  }
+  hour.value = parts.hour;
+  const minute = document.createElement("select");
+  minute.dataset.role = `${role}-minute`;
+  minute.setAttribute("aria-label", "分");
+  for (const item of SCORE_MINUTES) {
+    const option = document.createElement("option");
+    option.value = item;
+    option.textContent = item;
+    minute.append(option);
+  }
+  minute.value = parts.minute;
+  for (const field of [date, hour, minute]) field.addEventListener("change", saveRanges);
+  wrap.append(date, hour, minute);
+  return wrap;
+}
+
+function rangeTimeValue(row: HTMLElement, role: "from" | "to"): string {
+  return joinScoreTime({
+    date: row.querySelector<HTMLInputElement>(`[data-role="${role}-date"]`)!.value,
+    hour: row.querySelector<HTMLSelectElement>(`[data-role="${role}-hour"]`)!.value,
+    minute: row.querySelector<HTMLSelectElement>(`[data-role="${role}-minute"]`)!.value,
+  });
+}
+
 function readRanges(): { from: number; to?: number }[] {
   const ranges: { from: number; to?: number }[] = [];
   const rows = rangeList!.querySelectorAll<HTMLElement>(".range-row");
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]!;
-    const fromValue = row.querySelector<HTMLInputElement>("[data-role=from]")!.value;
-    const toValue = row.querySelector<HTMLInputElement>("[data-role=to]")!.value;
+    const fromValue = rangeTimeValue(row, "from");
+    const toValue = rangeTimeValue(row, "to");
     const from = datetimeLocalToUnix(fromValue);
     if (from === undefined) throw new Error("每组时间都要填写开始");
     const to = datetimeLocalToUnix(toValue);

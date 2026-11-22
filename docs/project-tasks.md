@@ -289,8 +289,9 @@ No Linear parent — Linear MCP was unauthenticated. Each entry function is repl
 | score-entry-count | Optional Second entry count on the score page | done | Dropdown 1–3, default 2. Other functions reject `entryCount`. Linear unavailable |
 | score-pin-rows | Pin score rows for option comparison | done | Pinned snapshots stay above the next run and show the checkbox text. Linear unavailable |
 | score-remember-ranges | Remember the last score time range | done | Browser storage restores the from/to fields. A cell still in progress shows 计算中. Linear unavailable |
+| score-quarter-minutes | Limit score times to quarter hours | done | Minute choices are 00, 15, 30, and 45. Linear unavailable |
 
-Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges`.
+Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges` → `score-quarter-minutes`.
 
 ## Parent: Judge 封装
 
