@@ -7,7 +7,12 @@ import {
   type ScoreSortKey,
   type ScoreTableRow,
 } from "../src/page/scoreTable.js";
-import { SCORE_FUNCTIONS, type ScoreFunctionId } from "../src/strategy/scoreCatalog.js";
+import {
+  SCORE_FUNCTIONS,
+  SECOND_ENTRY_JUDGES,
+  type ScoreFunctionId,
+  type ScoreJudgeId,
+} from "../src/strategy/scoreCatalog.js";
 import type { TakeProfitName } from "../src/utils/takeProfit.js";
 
 type CatalogOption = { code: string; label: string };
@@ -41,9 +46,8 @@ const DIMENSIONS: { key: ScoreSortKey; label: string }[] = [
 const form = document.querySelector<HTMLFormElement>("#score-config");
 const symbolSelect = document.querySelector<HTMLSelectElement>("#symbols");
 const timeframeSelect = document.querySelector<HTMLSelectElement>("#timeframes");
-const functionSelect = document.querySelector<HTMLSelectElement>("#functions");
+const functionHost = document.querySelector<HTMLElement>("#functions");
 const rangeList = document.querySelector<HTMLElement>("#range-list");
-const targetHost = document.querySelector<HTMLElement>("#targets");
 const statusEl = document.querySelector<HTMLElement>("#status");
 const head = document.querySelector<HTMLElement>("#score-head");
 const body = document.querySelector<HTMLElement>("#score-body");
@@ -57,9 +61,8 @@ if (
   !form ||
   !symbolSelect ||
   !timeframeSelect ||
-  !functionSelect ||
+  !functionHost ||
   !rangeList ||
-  !targetHost ||
   !statusEl ||
   !head ||
   !body
@@ -68,8 +71,7 @@ if (
 }
 
 addRangeRow();
-fillFunctions();
-functionSelect.addEventListener("change", renderTargets);
+renderFunctions();
 document.querySelector("#add-range")?.addEventListener("click", () => {
   addRangeRow();
 });
@@ -117,34 +119,56 @@ function fillSelect(
   }
 }
 
-function fillFunctions(): void {
-  functionSelect!.replaceChildren();
-  for (const item of SCORE_FUNCTIONS) {
-    const option = document.createElement("option");
-    option.value = item.id;
-    option.textContent = item.label;
-    functionSelect!.append(option);
-  }
-}
-
-function renderTargets(): void {
-  targetHost!.replaceChildren();
-  for (const id of selected(functionSelect!)) {
-    const spec = SCORE_FUNCTIONS.find((item) => item.id === id);
-    if (!spec || spec.targets.length === 0) continue;
+function renderFunctions(): void {
+  functionHost!.replaceChildren();
+  for (const spec of SCORE_FUNCTIONS) {
+    const block = document.createElement("div");
+    block.className = "fn-block";
     const label = document.createElement("label");
-    label.textContent = `${spec.label} 止盈`;
-    const select = document.createElement("select");
-    select.dataset.functionId = spec.id;
-    for (const target of spec.targets) {
-      const option = document.createElement("option");
-      option.value = target;
-      option.textContent = target;
-      select.append(option);
+    label.className = "check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.functionId = spec.id;
+    label.append(box, document.createTextNode(spec.label));
+    block.append(label);
+
+    const sub = document.createElement("div");
+    sub.className = "subchecks";
+    if (spec.targets.length > 0) {
+      const targetLabel = document.createElement("label");
+      targetLabel.textContent = "止盈";
+      const select = document.createElement("select");
+      select.dataset.functionId = spec.id;
+      select.dataset.role = "target";
+      for (const target of spec.targets) {
+        const option = document.createElement("option");
+        option.value = target;
+        option.textContent = target;
+        select.append(option);
+      }
+      select.value = "TP1";
+      targetLabel.append(select);
+      sub.append(targetLabel);
     }
-    select.value = "TP1";
-    label.append(select);
-    targetHost!.append(label);
+    if (spec.id === "measureSecondEntry") {
+      for (const judge of SECOND_ENTRY_JUDGES) {
+        const judgeLabel = document.createElement("label");
+        judgeLabel.className = "check";
+        const judgeBox = document.createElement("input");
+        judgeBox.type = "checkbox";
+        judgeBox.checked = true;
+        judgeBox.dataset.judge = judge.id;
+        judgeLabel.append(judgeBox, document.createTextNode(judge.label));
+        sub.append(judgeLabel);
+      }
+    }
+    if (sub.childElementCount > 0) {
+      block.append(sub);
+      box.addEventListener("change", () => {
+        sub.classList.toggle("is-open", box.checked);
+      });
+    }
+    functionHost!.append(block);
   }
 }
 
@@ -201,12 +225,12 @@ function readRequest(): {
   symbols: string[];
   timeframes: string[];
   ranges: { from: number; to?: number }[];
-  functions: { id: ScoreFunctionId; target?: TakeProfitName }[];
+  functions: { id: ScoreFunctionId; target?: TakeProfitName; judges?: ScoreJudgeId[] }[];
   overlap: { partial: boolean; nested: boolean; outer: boolean };
 } {
   const symbols = selected(symbolSelect!);
   const timeframes = selected(timeframeSelect!);
-  const functionIds = selected(functionSelect!);
+  const functionIds = checkedFunctions();
   if (symbols.length === 0 || timeframes.length === 0 || functionIds.length === 0) {
     throw new Error("选择品种、周期和分析函数");
   }
@@ -218,11 +242,15 @@ function readRequest(): {
     ranges,
     functions: functionIds.map((id) => {
       const spec = SCORE_FUNCTIONS.find((item) => item.id === id)!;
-      const select = targetHost!.querySelector<HTMLSelectElement>(
-        `select[data-function-id="${id}"]`,
+      const select = functionHost!.querySelector<HTMLSelectElement>(
+        `select[data-role="target"][data-function-id="${id}"]`,
       );
-      if (spec.targets.length === 0 || !select) return { id: spec.id };
-      return { id: spec.id, target: select.value as TakeProfitName };
+      const chosen: { id: ScoreFunctionId; target?: TakeProfitName; judges?: ScoreJudgeId[] } = {
+        id: spec.id,
+      };
+      if (spec.targets.length > 0 && select) chosen.target = select.value as TakeProfitName;
+      if (spec.id === "measureSecondEntry") chosen.judges = checkedJudges();
+      return chosen;
     }),
     overlap: {
       partial: checked("#partial"),
@@ -365,6 +393,24 @@ function selectedMetrics(): ScoreMetric[] {
     metrics.push(inputs[index]!.dataset.metric as ScoreMetric);
   }
   return metrics;
+}
+
+function checkedFunctions(): ScoreFunctionId[] {
+  const boxes = functionHost!.querySelectorAll<HTMLInputElement>("input[data-function-id]:checked");
+  const ids: ScoreFunctionId[] = [];
+  for (let index = 0; index < boxes.length; index += 1) {
+    ids.push(boxes[index]!.dataset.functionId as ScoreFunctionId);
+  }
+  return ids;
+}
+
+function checkedJudges(): ScoreJudgeId[] {
+  const boxes = functionHost!.querySelectorAll<HTMLInputElement>("input[data-judge]:checked");
+  const ids: ScoreJudgeId[] = [];
+  for (let index = 0; index < boxes.length; index += 1) {
+    ids.push(boxes[index]!.dataset.judge as ScoreJudgeId);
+  }
+  return ids;
 }
 
 function selected(select: HTMLSelectElement): string[] {

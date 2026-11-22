@@ -4,8 +4,10 @@ import { loadBars } from "../data/loadBars.js";
 import { scoreEntrySetups, type PatternOverlap, type ScoreReport } from "../strategy/scoreEntrySetups.js";
 import {
   isScoreFunctionId,
+  isScoreJudgeId,
   scoreFunctionById,
   type ScoreFunctionId,
+  type ScoreJudgeId,
 } from "../strategy/scoreCatalog.js";
 import { isTakeProfitName, type TakeProfitName } from "../utils/takeProfit.js";
 
@@ -20,6 +22,8 @@ export type ScoreRange = {
 export type ScoreJobFunction = {
   id: ScoreFunctionId;
   target?: TakeProfitName;
+  /** Second entry only. Omit to keep the nine default judges. */
+  judges?: ScoreJudgeId[];
 };
 
 export type ScoreJobRequest = {
@@ -53,6 +57,7 @@ export type ScoreRunner = (
     functionId: ScoreFunctionId;
     target?: TakeProfitName;
     overlap: PatternOverlap;
+    judges?: readonly ScoreJudgeId[];
   },
 ) => ScoreReport;
 
@@ -121,6 +126,7 @@ async function scoreCell(
       functionId: fn.id,
       target: fn.target,
       overlap,
+      ...(fn.judges !== undefined ? { judges: fn.judges } : {}),
     });
     return {
       ...base,
@@ -188,15 +194,45 @@ function parseFunctions(value: unknown): ScoreJobFunction[] {
     if (typeof record.id !== "string" || !isScoreFunctionId(record.id)) {
       throw new TypeError("score: unknown function");
     }
-    if (record.target === undefined) return { id: record.id };
-    if (typeof record.target !== "string" || !isTakeProfitName(record.target)) {
-      throw new TypeError("score: target must be TP1, TP2, or TP3");
+    let target: TakeProfitName | undefined;
+    if (record.target !== undefined) {
+      if (typeof record.target !== "string" || !isTakeProfitName(record.target)) {
+        throw new TypeError("score: target must be TP1, TP2, or TP3");
+      }
+      const spec = scoreFunctionById(record.id);
+      if (!spec.targets.includes(record.target)) {
+        throw new TypeError(`score: ${record.id} has no ${record.target}`);
+      }
+      target = record.target;
     }
-    const spec = scoreFunctionById(record.id);
-    if (!spec.targets.includes(record.target)) {
-      throw new TypeError(`score: ${record.id} has no ${record.target}`);
+    const judges = parseJudges(record.id, record.judges);
+    return {
+      id: record.id,
+      ...(target !== undefined ? { target } : {}),
+      ...(judges !== undefined ? { judges } : {}),
+    };
+  });
+}
+
+function parseJudges(
+  id: ScoreFunctionId,
+  value: unknown,
+): ScoreJudgeId[] | undefined {
+  if (value === undefined) return undefined;
+  if (id !== "measureSecondEntry") {
+    throw new TypeError(`score: ${id} does not take judges`);
+  }
+  if (!Array.isArray(value)) {
+    throw new TypeError("score: judges must be an array");
+  }
+  const seen = new Set<string>();
+  return value.map((item) => {
+    if (typeof item !== "string" || !isScoreJudgeId(item)) {
+      throw new TypeError("score: unknown judge");
     }
-    return { id: record.id, target: record.target };
+    if (seen.has(item)) throw new TypeError("score: duplicate judge");
+    seen.add(item);
+    return item;
   });
 }
 

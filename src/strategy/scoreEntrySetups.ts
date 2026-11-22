@@ -7,6 +7,7 @@ import { classifyFailedBreakout } from "../analyze/classifyFailedBreakout.js";
 import { majorTrendReversalCandidates } from "../analyze/measureMajorTrendReversal.js";
 import { classifyMajorTrendReversal } from "../analyze/classifyMajorTrendReversal.js";
 import { secondEntryCandidates } from "../analyze/measureSecondEntry.js";
+import { resolveSecondEntryJudges } from "./secondEntryJudges.js";
 import { classifySecondEntry } from "../analyze/classifySecondEntry.js";
 import { wedgeCandidates } from "../analyze/measureWedge.js";
 import { classifyWedge } from "../analyze/classifyWedge.js";
@@ -15,17 +16,20 @@ import {
   scanTrade,
   scoreTradeStats,
   settleSetup,
+  tradePositionFromCandidate,
   type InvalidSignal,
   type ScoreTradeStats,
   type SetupCandidate,
   type SetupTrade,
 } from "../utils/setupMeasure.js";
+import { attachTradeJudges } from "./tradeManage.js";
 import { setupInOrder } from "../utils/setupPrices.js";
 import { toTimeString, toUnixSeconds } from "../utils/time.js";
 import type { TakeProfitName } from "../utils/takeProfit.js";
 import {
   assertScoreTarget,
   type ScoreFunctionId,
+  type ScoreJudgeId,
 } from "./scoreCatalog.js";
 
 export type PatternOverlap = {
@@ -43,6 +47,8 @@ export type ScoreEntryOptions = {
   to?: string | number;
   functionId: ScoreFunctionId;
   target?: TakeProfitName;
+  /** Second entry only. Omit for the nine default judges. `[]` attaches none. */
+  judges?: readonly ScoreJudgeId[];
   overlap?: Partial<PatternOverlap>;
   swingSpan?: number;
   /** Replaces the classifier. Tests use this to feed entries. */
@@ -96,12 +102,16 @@ export function detectScoreSetups(
   bars: Bar[],
   target?: TakeProfitName,
   swingSpan?: number,
+  judges?: readonly ScoreJudgeId[],
 ): SetupCandidate[] {
   const chosen = assertScoreTarget(functionId, target);
   const span = swingSpan === undefined ? undefined : { swingSpan };
   switch (functionId) {
     case "measureSecondEntry":
-      return secondEntryCandidates(classifySecondEntry(bars, span), chosen ?? "TP1");
+      return attachTradeJudges(
+        secondEntryCandidates(classifySecondEntry(bars, span), chosen ?? "TP1"),
+        resolveSecondEntryJudges(judges),
+      );
     case "measureFailedBreakout":
       return failedBreakoutCandidates(classifyFailedBreakout(bars), chosen ?? "TP1");
     case "measureBreakoutPullback":
@@ -144,7 +154,13 @@ export function scoreEntrySetups(
 
   const window = bars.slice(0, endIndex + 1);
   const detect = options.detect ?? ((prefix: readonly Bar[]) =>
-    detectScoreSetups(options.functionId, [...prefix], target, options.swingSpan));
+    detectScoreSetups(
+      options.functionId,
+      [...prefix],
+      target,
+      options.swingSpan,
+      options.judges,
+    ));
 
   const live: LiveTrade[] = [];
   const accepted: SetupCandidate[] = [];
@@ -204,6 +220,9 @@ function retainLive(live: LiveTrade[], prefix: readonly Bar[]): void {
       stop: item.candidate.stop,
       target: item.candidate.target,
       entryTime: item.candidate.entryTime,
+      manager: item.candidate.manager,
+      position: tradePositionFromCandidate(item.candidate),
+      context: item.candidate.context,
     });
     if (scan.status !== "pending" && scan.status !== "open") {
       live.splice(index, 1);

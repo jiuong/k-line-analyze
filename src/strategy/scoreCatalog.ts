@@ -29,6 +29,25 @@ export function scoreFunctionById(id: ScoreFunctionId): ScoreFunctionSpec {
   return { id: found.id, label: found.label, targets: found.targets };
 }
 
+/** Post-fill judges the score page can toggle for Second entry. Order matches `secondEntryJudges`. */
+export const SECOND_ENTRY_JUDGES = [
+  { id: "judgeTrendlineBreak", label: "趋势线突破" },
+  { id: "judgeExtremeRetest", label: "极端回踩" },
+  { id: "judgeReversalSignal", label: "反转信号" },
+  { id: "judgeClimax", label: "高潮" },
+  { id: "judgeSecondEntry", label: "Second entry" },
+  { id: "judgeTrendBar", label: "趋势K" },
+  { id: "judgeSignalBar", label: "信号K" },
+  { id: "judgeInsideBar", label: "内包K" },
+  { id: "judgeDoji", label: "十字星" },
+] as const;
+
+export type ScoreJudgeId = (typeof SECOND_ENTRY_JUDGES)[number]["id"];
+
+export function isScoreJudgeId(value: string): value is ScoreJudgeId {
+  return SECOND_ENTRY_JUDGES.some((item) => item.id === value);
+}
+
 export function assertScoreTarget(
   id: ScoreFunctionId,
   target: TakeProfitName | undefined,

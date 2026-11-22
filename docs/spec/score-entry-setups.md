@@ -1,6 +1,6 @@
 # scoreEntrySetups
 
-Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`.
+Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`, `ui-score-judges`.
 
 考核每个入场测量函数自己的信号。函数之间各算各的。不拉行情，也不在评分页画 K 线。
 
@@ -14,6 +14,7 @@ function scoreEntrySetups(
     to?: string | number;
     functionId: ScoreFunctionId;
     target?: "TP1" | "TP2" | "TP3";
+    judges?: ScoreJudgeId[];
     overlap?: { partial?: boolean; nested?: boolean; outer?: boolean };
     swingSpan?: number;
     detect?: (prefix: readonly Bar[]) => readonly SetupCandidate[];
@@ -24,6 +25,8 @@ function scoreEntrySetups(
 `bars` 按开盘时间升序，且不能为空。`from` 之前的 K 只作结构，不发单。省略 `to` 时用最后一根。`to` 早于 `from` 抛 `TypeError`。窗口里没有 K 时返回空统计，不抛。
 
 `detect` 只给测试替换分类器。缺省时按 `functionId` 调用对应 classify，再用导出的候选转换。
+
+`judges` 只给 `measureSecondEntry`。省略时挂上现在的 9 个：趋势线突破、极端回踩、反转信号、高潮、Second entry、趋势 K、信号 K、内包 K、十字星。传入的 id 按这个目录顺序取子集。空数组挂空名单，成交后不再改止损或仓位。其它函数带 `judges` 时，任务体返回 HTTP 400。
 
 ## 因果
 
@@ -75,7 +78,7 @@ function scoreEntrySetups(
 
 每一行是品种 + 周期 + 时间段 + 分析函数。加载时在 `from` 之前多取 300 根作为结构（`SCORE_WARMUP_BARS`）。某一格失败只写在该行的 `error` 上。
 
-页面是 [`web/score.html`](../../web/score.html)。复盘页不改画法，只加一个到评分页的链接。配置含品种、周期、可增删的时间段、分析函数、三个重叠勾选，以及有档位的函数各自的止盈下拉。结果表可滚动，列头排序；数值空值在两种方向里都排在末尾。胜率、数学期望、盈亏比可以单独隐藏。
+页面是 [`web/score.html`](../../web/score.html)。复盘页不改画法，只加一个到评分页的链接。顶部是品种、周期和可增删的时间段。颈部是三个重叠勾选、分析函数勾选，以及勾选后才展开的子项：有档位的函数各自选 `TP1` / `TP2` / `TP3`，Second entry 另有上述 9 个 judge，默认全选。胜率、数学期望、盈亏比的列开关也在颈部。肩部是开始考核。剩下的高度是结果表，只滚动表体，列头固定并可排序；数值空值在两种方向里都排在末尾。
 
 ## 错误
 
@@ -84,5 +87,6 @@ function scoreEntrySetups(
 | `bars` 非数组、为空或时间倒序 | `TypeError` |
 | `to` 早于 `from` | `TypeError` |
 | 未知函数，或单目标函数带了止盈档 | `TypeError` |
+| 未知 judge、重复 judge，或非 Second entry 带了 `judges` | HTTP 400 |
 | 任务体缺字段、时间段反了、未知周期 | HTTP 400 |
 | 某一组合没有 K 或加载失败 | 该行 `error`，其余继续 |

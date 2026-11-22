@@ -160,12 +160,79 @@ aside p {
   gap: 12px;
 }
 
+body.score {
+  overflow: hidden;
+}
+
+body.score form {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border-bottom: none;
+}
+
+.score-conditions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: end;
+  padding: 12px;
+  border-bottom: 1px solid #30363d;
+}
+
+.score-conditions .nav {
+  margin-left: auto;
+}
+
+.score-neck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 12px;
+  border-bottom: 1px solid #30363d;
+}
+
+.score-neck .checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.fn-block .subchecks {
+  display: none;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-left: 22px;
+}
+
+.fn-block .subchecks.is-open {
+  display: flex;
+}
+
+.score-shoulder {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #30363d;
+}
+
+body.score #status {
+  flex: 1;
+  flex-basis: auto;
+}
+
 body.score main {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-height: 0;
-  padding: 12px;
-  gap: 12px;
+  padding: 0;
+  gap: 0;
 }
 
 body.score select[multiple] {
@@ -185,23 +252,18 @@ body.score select[multiple] {
   align-items: end;
 }
 
-.targets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
-
 .score-table-wrap {
   flex: 1;
-  min-height: 160px;
+  min-height: 0;
   overflow: auto;
-  border: 1px solid #30363d;
+  border: none;
 }
 
 table.score {
   width: max-content;
   min-width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   white-space: nowrap;
 }
 
@@ -215,6 +277,7 @@ table.score td {
 table.score th {
   position: sticky;
   top: 0;
+  z-index: 1;
   background: #161b22;
   cursor: pointer;
 }

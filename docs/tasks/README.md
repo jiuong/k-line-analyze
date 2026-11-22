@@ -116,6 +116,7 @@
 | 3 | [impl-score-entry-setups](impl-score-entry-setups.md) | done |
 | 4 | [api-score-job](api-score-job.md) | done |
 | 5 | [ui-score-page](ui-score-page.md) | done |
+| 6 | [ui-score-judges](ui-score-judges.md) | done |
 
 ## P8 趋势形态
 

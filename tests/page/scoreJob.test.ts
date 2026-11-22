@@ -61,6 +61,51 @@ describe("parseScoreRequest", () => {
       }),
     ).toThrow(/no TP1/);
   });
+
+  it("keeps an omitted judge list and accepts an empty Second entry list", () => {
+    expect(
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureSecondEntry", target: "TP2" }],
+      }).functions[0],
+    ).toEqual({ id: "measureSecondEntry", target: "TP2" });
+    expect(
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureSecondEntry", judges: [] }],
+      }).functions[0],
+    ).toEqual({ id: "measureSecondEntry", judges: [] });
+    expect(
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureSecondEntry", judges: ["judgeDoji", "judgeClimax"] }],
+      }).functions[0],
+    ).toEqual({
+      id: "measureSecondEntry",
+      judges: ["judgeDoji", "judgeClimax"],
+    });
+  });
+
+  it("rejects an unknown, duplicate, or misplaced judge list", () => {
+    expect(() =>
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureSecondEntry", judges: ["judgeOutsideBar"] }],
+      }),
+    ).toThrow(/unknown judge/);
+    expect(() =>
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureSecondEntry", judges: ["judgeDoji", "judgeDoji"] }],
+      }),
+    ).toThrow(/duplicate judge/);
+    expect(() =>
+      parseScoreRequest({
+        ...request(),
+        functions: [{ id: "measureWedge", judges: [] }],
+      }),
+    ).toThrow(/does not take judges/);
+  });
 });
 
 describe("iterateScoreRows", () => {
@@ -112,5 +157,39 @@ describe("iterateScoreRows", () => {
     }
     expect(rows[0]?.error).toBe("no bars");
     expect(score).not.toHaveBeenCalled();
+  });
+
+  it("forwards a Second entry judge subset and omits the field when absent", async () => {
+    const score = vi.fn(() => report());
+    const rows = [];
+    for await (const row of iterateScoreRows(
+      {
+        ...request(),
+        symbols: ["EURUSD"],
+        functions: [
+          { id: "measureSecondEntry", judges: ["judgeDoji"] },
+          { id: "measureWedge" },
+        ],
+      },
+      {
+        load: async () => [{ time: FROM, open: 1, high: 1, low: 1, close: 1 }] as Bar[],
+        score,
+      },
+    )) {
+      rows.push(row);
+    }
+    expect(rows).toHaveLength(2);
+    expect(score).toHaveBeenNthCalledWith(
+      1,
+      expect.any(Array),
+      expect.objectContaining({
+        functionId: "measureSecondEntry",
+        judges: ["judgeDoji"],
+      }),
+    );
+    const forwarded = score.mock.calls as ReadonlyArray<
+      readonly [unknown, { judges?: readonly string[] }]
+    >;
+    expect(forwarded[1]?.[1]).not.toHaveProperty("judges");
   });
 });
