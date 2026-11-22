@@ -16,33 +16,27 @@ function barsApi(): Plugin {
           env.MT5_BASE_URL?.trim() || DEFAULT_MT5_BASE_URL;
       }
 
-      const mod = (await server.ssrLoadModule(
-        path.join(repoRoot, "src/page/barsMiddleware.ts"),
-      )) as {
-        handleBarsHttp: (
-          req: IncomingMessage,
-          res: ServerResponse,
-        ) => Promise<boolean>;
-      };
-      const catalogMod = (await server.ssrLoadModule(
-        path.join(repoRoot, "src/page/catalogMiddleware.ts"),
-      )) as {
-        handleCatalogHttp: (
-          req: IncomingMessage,
-          res: ServerResponse,
-        ) => Promise<boolean>;
-      };
-      const scoreMod = (await server.ssrLoadModule(
-        path.join(repoRoot, "src/page/scoreMiddleware.ts"),
-      )) as {
-        handleScoreHttp: (
-          req: IncomingMessage,
-          res: ServerResponse,
-        ) => Promise<boolean>;
-      };
+      type BarsHttp = (
+        req: IncomingMessage,
+        res: ServerResponse,
+      ) => Promise<boolean>;
+      type CatalogHttp = BarsHttp;
+      type ScoreHttp = (
+        req: IncomingMessage,
+        res: ServerResponse,
+      ) => Promise<boolean>;
 
       server.middlewares.use(async (req, res, next) => {
         try {
+          const mod = (await server.ssrLoadModule(
+            path.join(repoRoot, "src/page/barsMiddleware.ts"),
+          )) as { handleBarsHttp: BarsHttp };
+          const catalogMod = (await server.ssrLoadModule(
+            path.join(repoRoot, "src/page/catalogMiddleware.ts"),
+          )) as { handleCatalogHttp: CatalogHttp };
+          const scoreMod = (await server.ssrLoadModule(
+            path.join(repoRoot, "src/page/scoreMiddleware.ts"),
+          )) as { handleScoreHttp: ScoreHttp };
           if (await mod.handleBarsHttp(req, res)) {
             return;
           }
