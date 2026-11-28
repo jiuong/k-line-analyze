@@ -1,4 +1,5 @@
-import { access } from "node:fs/promises";
+import { access, readdir } from "node:fs/promises";
+import path from "node:path";
 import {
   timeframeSeconds,
   type Bar,
@@ -10,10 +11,12 @@ import {
 import { barsCoverQuery } from "./barsCoverage.js";
 import {
   barsStorePath,
+  DEFAULT_BARS_STORE_ROOT,
   writeBarsFixture,
   type WriteBarsFixtureOptions,
 } from "./barsStore.js";
 import {
+  barsFixturePrefix,
   fetchBarsWithMeta,
   type FetchBarsOptions,
 } from "./fetchBars.js";
@@ -100,10 +103,11 @@ function windowedResult(
 }
 
 /**
- * Read-through bars loader: prefer local JSON store when it covers the query;
+ * Read-through bars loader: prefer the exact local file when it covers the query;
  * otherwise fetch MT5 and write-back the clipped window. On MT5 failure, return
- * covering local data when available (offline). Range results keep
- * `from <= time <= to`. Count mode is not clipped.
+ * covering local data when available. A range query may use another file of the
+ * same symbol and timeframe. Range results keep `from <= time <= to`. Count mode
+ * is not clipped and does not borrow another file.
  */
 export async function loadBarsWithMeta(
   params: FetchBarsParams,
@@ -151,22 +155,76 @@ export async function loadBarsWithMeta(
       query,
     );
   } catch (err) {
-    if (localCovers && local) {
+    const fallback = localCovers && local
+      ? local
+      : await findCoveringSibling(query, options.storeRoot, filePath);
+    if (fallback) {
       return windowedResult(
-        local.data,
+        fallback.data,
         {
-          ...local.meta,
+          ...fallback.meta,
           source: "local",
           degraded: true,
           mt5_error: err instanceof Error ? err.message : String(err),
         },
         "local",
-        local.pulledAt,
+        fallback.pulledAt,
         query,
       );
     }
     throw err;
   }
+}
+
+/**
+ * Range queries only. Among other fixtures for this symbol and timeframe,
+ * keep the one with the shortest span that still covers the query.
+ */
+async function findCoveringSibling(
+  query: FetchBarsParams,
+  storeRoot: string | undefined,
+  exactPath: string,
+): Promise<BarsFixtureFile | null> {
+  if (query.count !== undefined || query.from === undefined) return null;
+  const root = storeRoot === undefined
+    ? path.resolve(process.cwd(), DEFAULT_BARS_STORE_ROOT)
+    : path.isAbsolute(storeRoot)
+      ? storeRoot
+      : path.resolve(process.cwd(), storeRoot);
+  let names: string[];
+  try {
+    names = await readdir(root);
+  } catch {
+    return null;
+  }
+  const prefix = barsFixturePrefix(query.symbol, query.timeframe);
+  const exact = path.resolve(exactPath);
+  let best: { file: BarsFixtureFile; span: number } | undefined;
+  for (const name of names) {
+    if (!name.endsWith(".json") || !name.startsWith(prefix)) continue;
+    const filePath = path.join(root, name);
+    if (path.resolve(filePath) === exact) continue;
+    let file: BarsFixtureFile | null;
+    try {
+      file = await tryReadLocal(filePath);
+    } catch {
+      continue;
+    }
+    if (!file || !barsCoverQuery(file.data, query)) continue;
+    const span = barSpan(file.data);
+    if (!best || span < best.span) best = { file, span };
+  }
+  return best?.file ?? null;
+}
+
+function barSpan(bars: readonly Bar[]): number {
+  let min = bars[0]?.time ?? 0;
+  let max = min;
+  for (const bar of bars) {
+    if (bar.time < min) min = bar.time;
+    if (bar.time > max) max = bar.time;
+  }
+  return max - min;
 }
 
 export async function loadBars(

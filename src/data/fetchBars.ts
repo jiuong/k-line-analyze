@@ -132,15 +132,20 @@ export async function fetchBars(
   return data;
 }
 
+/** Filename prefix shared by every fixture of one symbol and timeframe. */
+export function barsFixturePrefix(symbol: string, timeframe: string): string {
+  const safe = symbol.replace(/[^\w.+-]/g, "_");
+  return `${safe}_${timeframe}_`;
+}
+
 /** Build default local fixture filename (no directory). */
 export function barsFixtureFileName(params: FetchBarsParams): string {
-  const symbol = params.symbol.replace(/[^\w.+-]/g, "_");
-  const tf = params.timeframe;
+  const prefix = barsFixturePrefix(params.symbol, params.timeframe);
   if (params.from !== undefined || params.to !== undefined) {
     const from = params.from ?? "start";
     const to = params.to ?? "now";
-    return `${symbol}_${tf}_${from}_${to}.json`;
+    return `${prefix}${from}_${to}.json`;
   }
   const count = params.count ?? 100;
-  return `${symbol}_${tf}_count${count}.json`;
+  return `${prefix}count${count}.json`;
 }

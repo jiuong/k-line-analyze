@@ -128,6 +128,93 @@ describe("loadBars read-through", () => {
     expect(result.data[0]!.close).toBe(1);
   });
 
+  it("offline: a wider file of the same symbol covers a different window", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    const wider: FetchBarsParams = {
+      symbol: "EURUSD",
+      timeframe: "H1",
+      from: 50,
+      to: 400,
+    };
+    await writeBarsFixture(
+      wider,
+      {
+        data: [bar(50), bar(100), bar(200), bar(300), bar(400)],
+        meta: { symbol: "EURUSD", timeframe: "H1", count: 5 },
+      },
+      { storeRoot: root },
+    );
+    const fetchImpl = vi.fn(async () => {
+      throw new Mt5ApiError("NETWORK", "fetch failed", 0);
+    });
+
+    const result = await loadBarsWithMeta(params, {
+      storeRoot: root,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(result.source).toBe("local");
+    expect(result.meta.degraded).toBe(true);
+    expect(result.data.map((item) => item.time)).toEqual([100, 200, 300]);
+  });
+
+  it("a wider local file does not replace a successful MT5 pull", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    await writeBarsFixture(
+      { symbol: "EURUSD", timeframe: "H1", from: 50, to: 400 },
+      {
+        data: [bar(50), bar(100), bar(200), bar(300), bar(400)],
+        meta: { symbol: "EURUSD", timeframe: "H1", count: 5 },
+      },
+      { storeRoot: root },
+    );
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify(remoteBody), { status: 200 }),
+    );
+
+    const result = await loadBarsWithMeta(params, {
+      storeRoot: root,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    });
+
+    expect(result.source).toBe("mt5");
+    expect(result.data[0]!.close).toBe(2);
+  });
+
+  it("offline: keeps the tighter covering file", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    await writeBarsFixture(
+      { symbol: "EURUSD", timeframe: "H1", from: 0, to: 900 },
+      {
+        data: [bar(0, 1), bar(100, 1), bar(300, 1), bar(900, 1)],
+        meta: { symbol: "EURUSD", timeframe: "H1", count: 4 },
+      },
+      { storeRoot: root },
+    );
+    await writeBarsFixture(
+      { symbol: "EURUSD", timeframe: "H1", from: 80, to: 320 },
+      {
+        data: [bar(80, 9), bar(100, 9), bar(300, 9), bar(320, 9)],
+        meta: { symbol: "EURUSD", timeframe: "H1", count: 4 },
+      },
+      { storeRoot: root },
+    );
+    const fetchImpl = vi.fn(async () => {
+      throw new Mt5ApiError("NETWORK", "fetch failed", 0);
+    });
+
+    const result = await loadBarsWithMeta(params, {
+      storeRoot: root,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    });
+
+    expect(result.data.map((item) => item.close)).toEqual([9, 9]);
+  });
+
   it("MT5 down without covering local rethrows", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
     const incomplete = [
@@ -268,6 +355,6 @@ describe("loadBars read-through", () => {
   });
 });
 
-function bar(time: number): Bar {
-  return { time, open: 1, high: 1, low: 1, close: 1 };
+function bar(time: number, close = 1): Bar {
+  return { time, open: close, high: close, low: close, close };
 }
