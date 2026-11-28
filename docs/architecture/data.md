@@ -193,7 +193,7 @@ sequenceDiagram
       S->>S: write clipped window
       S-->>C: bars clipped to from/to
     else MT5 down
-      alt exact file or another same symbol and timeframe file covers the window
+      alt exact file or joined same symbol and timeframe files cover the window
         S-->>C: bars clipped to from/to
       else no coverage
         S-->>C: error

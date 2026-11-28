@@ -215,6 +215,38 @@ describe("loadBars read-through", () => {
     expect(result.data.map((item) => item.close)).toEqual([9, 9]);
   });
 
+  it("offline: joins two files that only cover the window together", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    await writeBarsFixture(
+      { symbol: "EURUSD", timeframe: "H1", from: 50, to: 100 },
+      {
+        data: [bar(50, 1), bar(100, 1)],
+        meta: { symbol: "EURUSD", timeframe: "H1", count: 2 },
+      },
+      { storeRoot: root },
+    );
+    await writeBarsFixture(
+      { symbol: "EURUSD", timeframe: "H1", from: 200, to: 400 },
+      {
+        data: [bar(200, 4), bar(300, 4), bar(400, 4)],
+        meta: { symbol: "EURUSD", timeframe: "H1", count: 3 },
+      },
+      { storeRoot: root },
+    );
+    const fetchImpl = vi.fn(async () => {
+      throw new Mt5ApiError("NETWORK", "fetch failed", 0);
+    });
+
+    const result = await loadBarsWithMeta(params, {
+      storeRoot: root,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    });
+
+    expect(result.data.map((item) => item.time)).toEqual([100, 200, 300]);
+    expect(result.data.map((item) => item.close)).toEqual([1, 4, 4]);
+  });
+
   it("MT5 down without covering local rethrows", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
     const incomplete = [

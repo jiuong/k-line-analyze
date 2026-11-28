@@ -105,7 +105,7 @@ function windowedResult(
 /**
  * Read-through bars loader: prefer the exact local file when it covers the query;
  * otherwise fetch MT5 and write-back the clipped window. On MT5 failure, return
- * covering local data when available. A range query may use another file of the
+ * covering local data when available. A range query may join every file of the
  * same symbol and timeframe. Range results keep `from <= time <= to`. Count mode
  * is not clipped and does not borrow another file.
  */
@@ -157,7 +157,7 @@ export async function loadBarsWithMeta(
   } catch (err) {
     const fallback = localCovers && local
       ? local
-      : await findCoveringSibling(query, options.storeRoot, filePath);
+      : await findCoveringSibling(query, options.storeRoot);
     if (fallback) {
       return windowedResult(
         fallback.data,
@@ -177,13 +177,13 @@ export async function loadBarsWithMeta(
 }
 
 /**
- * Range queries only. Among other fixtures for this symbol and timeframe,
- * keep the one with the shortest span that still covers the query.
+ * Range queries only. Join every fixture of this symbol and timeframe.
+ * A newer pull wins on the same open time; equal pull times let the shorter
+ * file win. Returns null when the joined series still misses an endpoint.
  */
 async function findCoveringSibling(
   query: FetchBarsParams,
   storeRoot: string | undefined,
-  exactPath: string,
 ): Promise<BarsFixtureFile | null> {
   if (query.count !== undefined || query.from === undefined) return null;
   const root = storeRoot === undefined
@@ -198,23 +198,37 @@ async function findCoveringSibling(
     return null;
   }
   const prefix = barsFixturePrefix(query.symbol, query.timeframe);
-  const exact = path.resolve(exactPath);
-  let best: { file: BarsFixtureFile; span: number } | undefined;
+  const pieces: { file: BarsFixtureFile; span: number }[] = [];
   for (const name of names) {
     if (!name.endsWith(".json") || !name.startsWith(prefix)) continue;
-    const filePath = path.join(root, name);
-    if (path.resolve(filePath) === exact) continue;
     let file: BarsFixtureFile | null;
     try {
-      file = await tryReadLocal(filePath);
+      file = await tryReadLocal(path.join(root, name));
     } catch {
       continue;
     }
-    if (!file || !barsCoverQuery(file.data, query)) continue;
-    const span = barSpan(file.data);
-    if (!best || span < best.span) best = { file, span };
+    if (!file || file.data.length === 0) continue;
+    pieces.push({ file, span: barSpan(file.data) });
   }
-  return best?.file ?? null;
+  if (pieces.length === 0) return null;
+  pieces.sort((left, right) => {
+    const leftAt = left.file.pulledAt ?? "";
+    const rightAt = right.file.pulledAt ?? "";
+    if (leftAt !== rightAt) return leftAt < rightAt ? -1 : 1;
+    return right.span - left.span;
+  });
+  const byTime = new Map<number, Bar>();
+  for (const piece of pieces) {
+    for (const bar of piece.file.data) byTime.set(bar.time, bar);
+  }
+  const data = [...byTime.values()].sort((left, right) => left.time - right.time);
+  if (!barsCoverQuery(data, query)) return null;
+  const latest = pieces[pieces.length - 1]!.file;
+  return {
+    data,
+    meta: { ...latest.meta, count: data.length, source: "local" },
+    ...(latest.pulledAt !== undefined ? { pulledAt: latest.pulledAt } : {}),
+  };
 }
 
 function barSpan(bars: readonly Bar[]): number {

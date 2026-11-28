@@ -28,7 +28,7 @@ Architecture: [`architecture/data.md`](architecture/data.md), [`architecture/ana
 | persist-read-through | Read-through + offline load | done | `src/data/loadBars.ts` — local hit / refresh / write-back / offline; mock tests |
 | clip-query-window | Clip loaded bars to From/To | done | To-only was the latest 100 bars through now, so the chart did not move. `rangeQueryForLoad` adds `from = to - 100 * timeframeSeconds`; `clipBarsToQuery` drops opens outside the window. Count mode unchanged. Linear unavailable |
 | persist-local-bars | *(umbrella)* Product persist + read-through / offline | superseded | Split into `persist-store-schema`, `persist-coverage`, `persist-read-through`. Engine = JSON files |
-| persist-offline-sibling | Use another cache file when MT5 is down | done | A range query falls back to the tightest same-symbol, same-timeframe file that covers it. Linear unavailable |
+| persist-offline-sibling | Use another cache file when MT5 is down | done | A range query joins same-symbol, same-timeframe files when no single file covers the window. Linear unavailable |
 
 Order: `persist-store-schema` → `persist-coverage` → `persist-read-through` → `persist-offline-sibling`.
 

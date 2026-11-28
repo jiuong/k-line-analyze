@@ -116,7 +116,7 @@ Fixture paths may be absolute or relative to `process.cwd()`. Prefer `loadBars` 
 
 - Retrievable at least by `symbol + timeframe + time range` (or count window) via `barsFixtureFileName` / `barsStorePath`.
 - Target flow: **local hit → miss or explicit refresh → MT5 → write-back**.
-- Offline: if MT5 is down and local data **covers** the query window, return local data. A range query can use another file of the same symbol and timeframe when the exact file does not cover it. The shorter covering file is kept, then clipped to `from`/`to`. Count queries stay on the exact file. The borrowed file is not rewritten.
+- Offline: if MT5 is down and local data **covers** the query window, return local data. A range query joins every file of the same symbol and timeframe, then clips to `from`/`to`. The same open time keeps the newer pull. Count queries stay on the exact file. Joined files are not rewritten.
 
 ### Coverage (v1) — `barsCoverQuery`
 
