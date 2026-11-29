@@ -22,6 +22,7 @@ import {
   type SetupCandidate,
   type SetupTrade,
 } from "../utils/setupMeasure.js";
+import { buildMarketTape } from "./marketTape.js";
 import { attachTradeJudges } from "./tradeManage.js";
 import { setupInOrder } from "../utils/setupPrices.js";
 import { toUnixSeconds } from "../utils/time.js";
@@ -170,6 +171,7 @@ export function scoreEntrySetups(
   }
 
   const window = bars.slice(0, endIndex + 1);
+  buildMarketTape(window);
   const detect = options.detect ?? ((prefix: readonly Bar[]) =>
     detectScoreSetups(
       options.functionId,

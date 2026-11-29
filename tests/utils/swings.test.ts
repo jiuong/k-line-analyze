@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bar } from "../../src/types/bars.js";
-import { findSwings } from "../../src/utils/swings.js";
+import { createSwingCursor, findSwings, pushSwingBar } from "../../src/utils/swings.js";
 
 function bar(index: number, high: number, low: number): Bar {
   return { time: 1_700_000_000 + index * 60, open: low, high, low, close: high };
@@ -27,5 +27,18 @@ describe("findSwings", () => {
 
   it("rejects a span below 1", () => {
     expect(() => findSwings([bar(0, 1, 0)], 0)).toThrow(TypeError);
+    expect(() => createSwingCursor(0)).toThrow(TypeError);
+  });
+
+  it("matches a growing prefix when each new bar confirms only i - span", () => {
+    const cursor = createSwingCursor(2);
+    const bars = Array.from({ length: 40 }, (_, index) => {
+      const wave = Math.sin(index / 3) * 5;
+      return bar(index, 10 + wave + (index % 4), 8 + wave);
+    });
+    for (const item of bars) {
+      pushSwingBar(cursor, item);
+      expect(cursor.swings).toEqual(findSwings(cursor.bars, 2));
+    }
   });
 });

@@ -16,21 +16,67 @@ export type Swing = {
  * collapse to the more extreme price; a tie keeps the earlier swing.
  */
 export function findSwings(bars: readonly Bar[], span = 2): Swing[] {
-  if (!Number.isInteger(span) || span < 1) {
-    throw new TypeError("findSwings: span must be an integer >= 1");
-  }
+  assertSpan(span);
   const found: Swing[] = [];
   for (let i = span; i < bars.length - span; i++) {
     const bar = bars[i];
     if (!bar) continue;
-    if (isSwingHigh(bars, i, span)) {
-      found.push({ kind: "high", index: i, price: bar.high });
-    }
-    if (isSwingLow(bars, i, span)) {
-      found.push({ kind: "low", index: i, price: bar.low });
-    }
+    pushRaw(found, bars, i, span);
   }
   return collapseAdjacent(found);
+}
+
+/** Growing prefix. A new bar confirms only index `length - 1 - span`. */
+export type SwingCursor = {
+  readonly span: number;
+  readonly bars: readonly Bar[];
+  readonly swings: readonly Swing[];
+};
+
+export function createSwingCursor(span = 2): SwingCursor {
+  assertSpan(span);
+  return { span, bars: [], swings: [] };
+}
+
+export function pushSwingBar(cursor: SwingCursor, bar: Bar): void {
+  const bars = cursor.bars as Bar[];
+  const index = bars.length;
+  bars.push(bar);
+  const candidate = index - cursor.span;
+  if (candidate < cursor.span) return;
+  const found: Swing[] = [];
+  pushRaw(found, bars, candidate, cursor.span);
+  let swings = cursor.swings as Swing[];
+  for (const swing of found) swings = absorbSwing(swings, swing);
+  (cursor as { swings: readonly Swing[] }).swings = swings;
+}
+
+function assertSpan(span: number): void {
+  if (!Number.isInteger(span) || span < 1) {
+    throw new TypeError("findSwings: span must be an integer >= 1");
+  }
+}
+
+function pushRaw(found: Swing[], bars: readonly Bar[], index: number, span: number): void {
+  const bar = bars[index];
+  if (!bar) return;
+  if (isSwingHigh(bars, index, span)) {
+    found.push({ kind: "high", index, price: bar.high });
+  }
+  if (isSwingLow(bars, index, span)) {
+    found.push({ kind: "low", index, price: bar.low });
+  }
+}
+
+function absorbSwing(swings: readonly Swing[], swing: Swing): Swing[] {
+  const prev = swings[swings.length - 1];
+  if (prev && prev.kind === swing.kind) {
+    if (!isMoreExtreme(swing, prev)) return swings;
+    const next = swings.slice(0, -1);
+    next.push(swing);
+    return next;
+  }
+  return [...swings, swing];
 }
 
 function isSwingHigh(bars: readonly Bar[], index: number, span: number): boolean {

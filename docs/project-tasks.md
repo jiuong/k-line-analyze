@@ -29,8 +29,9 @@ Architecture: [`architecture/data.md`](architecture/data.md), [`architecture/ana
 | clip-query-window | Clip loaded bars to From/To | done | To-only was the latest 100 bars through now, so the chart did not move. `rangeQueryForLoad` adds `from = to - 100 * timeframeSeconds`; `clipBarsToQuery` drops opens outside the window. Count mode unchanged. Linear unavailable |
 | persist-local-bars | *(umbrella)* Product persist + read-through / offline | superseded | Split into `persist-store-schema`, `persist-coverage`, `persist-read-through`. Engine = JSON files |
 | persist-offline-sibling | Use another cache file when MT5 is down | done | A range query joins same-symbol, same-timeframe files when no single file covers the window. Linear unavailable |
+| mt5-fetch-timeout | Abort MT5 bars after 5s | done | `fetchBarsWithMeta` uses `AbortSignal.timeout`. Timeout falls through to covering cache. Linear unavailable |
 
-Order: `persist-store-schema` → `persist-coverage` → `persist-read-through` → `persist-offline-sibling`.
+Order: `persist-store-schema` → `persist-coverage` → `persist-read-through` → `persist-offline-sibling` → `mt5-fetch-timeout`.
 
 ## Parent: FR-2 Analyze (price action)
 
@@ -293,8 +294,9 @@ No Linear parent — Linear MCP was unauthenticated. Each entry function is repl
 | score-quarter-minutes | Limit score times to quarter hours | done | Minute choices are 00, 15, 30, and 45. Linear unavailable |
 | score-history | Save score snapshots in the browser | done | Save button keeps up to 30 snapshots. The latest reloads at the top. Linear unavailable |
 | score-cancel | Cancel a running score job | done | DELETE stops the worker. Finished rows stay. Linear unavailable |
+| score-market-tape | One linear tape for cycle and reversal | done | `buildMarketTape` before settle. Prefix swings confirm `i - span`. Score manager reads tape cells. Linear unavailable |
 
-Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges` → `score-quarter-minutes` → `score-history` → `score-cancel`.
+Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges` → `score-quarter-minutes` → `score-history` → `score-cancel` → `score-market-tape`.
 
 ## Parent: Judge 封装
 

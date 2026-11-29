@@ -393,11 +393,16 @@ function followThroughStarts(
 }
 
 function findTightSegments(bars: readonly Bar[], options: ResolvedOptions): Segment[] {
+  return findTightFrom(bars, 0, options);
+}
+
+function findTightFrom(bars: readonly Bar[], start: number, options: ResolvedOptions): Segment[] {
   const found: Segment[] = [];
   const min = options.tightMinBars;
-  let i = 0;
+  let i = start;
   while (i < bars.length) {
     if (i + min - 1 >= bars.length || !isTight(bars, i, i + min - 1, options)) {
+      if (i + min - 1 >= bars.length) break;
       i += 1;
       continue;
     }
@@ -749,4 +754,135 @@ function resolveOverlaps(bars: readonly Bar[], segments: readonly Segment[]): Se
 
 function indexesOverlap(left: Segment, right: Segment): boolean {
   return left.start <= right.end && right.start <= left.end;
+}
+
+export type TradingRangeSpan = {
+  name: AnalysisLabel;
+  start: number;
+  end: number;
+};
+
+type TightMachine = {
+  i: number;
+  phase: "seek" | "grow";
+  end: number;
+  kept: Segment[];
+};
+
+export type TradingRangeCursor = {
+  bars: Bar[];
+  resolved: ResolvedOptions;
+  machine: TightMachine;
+  broad: Segment[];
+  legStamp: string;
+  segments: TradingRangeSpan[];
+};
+
+export function createTradingRangeCursor(): TradingRangeCursor {
+  return {
+    bars: [],
+    resolved: resolveOptions(undefined),
+    machine: { i: 0, phase: "seek", end: 0, kept: [] },
+    broad: [],
+    legStamp: "",
+    segments: [],
+  };
+}
+
+/** One new bar. `legs` are the swings confirmed on this same prefix. */
+export function pushTradingRangeBar(
+  cursor: TradingRangeCursor,
+  bar: Bar,
+  legs: readonly SwingLeg[],
+): readonly TradingRangeSpan[] {
+  cursor.bars.push(bar);
+  syncTight(cursor.machine, cursor.bars, cursor.resolved);
+  const tight = visibleTight(cursor.machine, cursor.bars, cursor.resolved);
+  const stamp = legs
+    .map((leg) => `${leg.direction}:${leg.startIndex}:${leg.endIndex}:${leg.startPrice}:${leg.endPrice}`)
+    .join("|");
+  if (stamp !== cursor.legStamp) {
+    cursor.legStamp = stamp;
+    cursor.broad = findBroadSegments(cursor.bars, legs, cursor.resolved);
+  }
+  const tightKeys = new Set(tight.map((segment) => keyOf(segment)));
+  const keptBroad = cursor.broad.filter((segment) => !tightKeys.has(keyOf(segment)));
+  cursor.segments = resolveOverlaps(cursor.bars, [...keptBroad, ...tight]);
+  return cursor.segments;
+}
+
+export function tradingRangeEdgePrices(
+  bars: readonly Bar[],
+  segment: TradingRangeSpan,
+): { high: number; low: number } {
+  const levels = TIGHT_LABELS.has(segment.name)
+    ? tightLevels(bars, segment.start, segment.end)
+    : extremeLevels(bars, segment.start, segment.end);
+  return {
+    high: levels.find((level) => level.name === "RangeHigh")!.price,
+    low: levels.find((level) => level.name === "RangeLow")!.price,
+  };
+}
+
+function syncTight(machine: TightMachine, bars: readonly Bar[], options: ResolvedOptions): void {
+  const min = options.tightMinBars;
+  while (machine.i < bars.length) {
+    if (machine.phase === "seek") {
+      if (machine.i + min - 1 >= bars.length) return;
+      if (!isTight(bars, machine.i, machine.i + min - 1, options)) {
+        machine.i += 1;
+        continue;
+      }
+      machine.end = machine.i + min - 1;
+      machine.phase = "grow";
+    }
+    if (machine.end + 1 >= bars.length) return;
+    if (canExtendTight(bars, machine.i, machine.end, options)) {
+      machine.end += 1;
+      continue;
+    }
+    if (stopIsProvisional(bars, machine.i, machine.end)) return;
+    const segment = {
+      name: tightLabel(bars, machine.i, machine.end, options),
+      start: machine.i,
+      end: machine.end,
+    };
+    if (keepTight(bars, segment, options)) machine.kept.push(segment);
+    machine.i = machine.end + 1;
+    machine.phase = "seek";
+  }
+}
+
+function visibleTight(
+  machine: TightMachine,
+  bars: readonly Bar[],
+  options: ResolvedOptions,
+): Segment[] {
+  const out = [...machine.kept];
+  if (machine.phase !== "grow") return out;
+  const current = {
+    name: tightLabel(bars, machine.i, machine.end, options),
+    start: machine.i,
+    end: machine.end,
+  };
+  if (keepTight(bars, current, options)) out.push(current);
+  if (machine.end + 1 >= bars.length || !stopIsProvisional(bars, machine.i, machine.end)) return out;
+  for (const tail of findTightFrom(bars, machine.end + 1, options)) {
+    if (keepTight(bars, tail, options)) out.push(tail);
+  }
+  return out;
+}
+
+function stopIsProvisional(bars: readonly Bar[], start: number, end: number): boolean {
+  const next = end + 1;
+  if (next >= bars.length) return false;
+  const edges = separatedEdges(bars, start, end);
+  if (!edges || !breaksEdge(bars[next]!, edges)) return false;
+  const height = edges.high - edges.low;
+  if (!(height > 0)) return false;
+  const distance = Math.max(bars[next]!.high - edges.high, edges.low - bars[next]!.low) / height;
+  if (distance >= TRUE_BREAK_DISTANCE) return false;
+  const follow = bars.slice(next + 1, next + 3);
+  if (follow.some((item) => item.close <= edges.high && item.close >= edges.low)) return false;
+  return follow.length < 2;
 }

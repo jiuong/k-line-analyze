@@ -94,6 +94,27 @@ describe("fetchBars", () => {
     } satisfies Partial<Mt5ApiError>);
   });
 
+  it("aborts the request when the timeout fires", async () => {
+    const fetchImpl = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(init.signal?.reason ?? new Error("aborted"));
+        });
+      });
+    });
+
+    await expect(
+      fetchBarsWithMeta(
+        { symbol: "EURUSD", timeframe: "H1", count: 1 },
+        {
+          baseUrl: "http://127.0.0.1:8000/api/v1",
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+          timeoutMs: 20,
+        },
+      ),
+    ).rejects.toBeTruthy();
+  });
+
   it("requires MT5_BASE_URL when not passed", async () => {
     await expect(
       fetchBars({ symbol: "EURUSD", timeframe: "H1", count: 1 }),

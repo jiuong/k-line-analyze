@@ -76,7 +76,7 @@ External authority: MT5 service (`D:\code\services\mt5`). Contract digest: [`.cu
 
 ## 4. Solution strategy
 
-1. **Single HTTP client** — `fetchBars` / `fetchBarsWithMeta` encapsulate URL building, symbol encoding, env base URL, and `Mt5ApiError`. Analyzers do not call this client.
+1. **Single HTTP client** — `fetchBars` / `fetchBarsWithMeta` encapsulate URL building, symbol encoding, env base URL, a 5s request timeout, and `Mt5ApiError`. Analyzers do not call this client.
 2. **Accept degraded service responses** — HTTP 200 with `meta.degraded` is valid data (service-side local fallback), not a client failure.
 3. **Persist after pull** — Today: CLI writes `BarsFixtureFile` under `testdata/bars/`. Target: product store with read-through (local hit → miss/refresh → MT5 → write-back).
 4. **Fail closed on transport/API errors** — Do not synthesize OHLC; let callers handle errors.

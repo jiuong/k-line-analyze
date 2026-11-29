@@ -128,6 +128,34 @@ describe("loadBars read-through", () => {
     expect(result.data[0]!.close).toBe(1);
   });
 
+  it("uses the covering cache when MT5 times out", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    await writeBarsFixture(
+      params,
+      { data: coveringBars, meta: { symbol: "EURUSD", timeframe: "H1", count: 3 } },
+      { storeRoot: root },
+    );
+    const fetchImpl = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(init.signal?.reason ?? new Error("aborted"));
+        });
+      });
+    });
+
+    const result = await loadBarsWithMeta(params, {
+      storeRoot: root,
+      refresh: true,
+      timeoutMs: 20,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    });
+
+    expect(result.source).toBe("local");
+    expect(result.meta.degraded).toBe(true);
+    expect(result.data.map((item) => item.close)).toEqual([1, 1, 1]);
+  });
+
   it("offline: a wider file of the same symbol covers a different window", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
     const wider: FetchBarsParams = {

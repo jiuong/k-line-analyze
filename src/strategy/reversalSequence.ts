@@ -6,6 +6,7 @@ import type { AnalyzeResult } from "../types/analysis.js";
 import type { Bar } from "../types/bars.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
 import { barIndexAt, toTimeString } from "../utils/time.js";
+import { readMarketSteps } from "./marketTape.js";
 import type { ReversalSteps } from "./resolveTradeConflict.js";
 
 const EMPTY: ReversalSteps = {
@@ -35,6 +36,8 @@ export function reversalSequence(
     throw new TypeError("reversalSequence: direction must be up or down");
   }
   const swingSpan = resolveSwingSpan(options);
+  const taped = readMarketSteps(bars, direction, swingSpan);
+  if (taped) return taped;
   const list = [...bars];
   const steps = readSteps(list, direction, swingSpan);
   if (!anyStep(steps)) return EMPTY;

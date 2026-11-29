@@ -287,6 +287,75 @@ function assemble(results: AnalyzeResult[]): AnalysisResult<Record<string, never
   };
 }
 
+export type ReversalSignalCursor = {
+  bars: Bar[];
+  /** Window index that still needs a later bar, or the next unchecked index. */
+  scan: number;
+  /** Status of each window. A pending window is retried. */
+  done: Array<"none" | "hit" | undefined>;
+  bull?: number;
+  bear?: number;
+};
+
+export function createReversalSignalCursor(): ReversalSignalCursor {
+  return { bars: [], scan: 0, done: [] };
+}
+
+export function pushReversalSignalBar(cursor: ReversalSignalCursor): void {
+  // The caller pushes onto `cursor.bars` before this runs.
+  let pending = cursor.bars.length;
+  for (let index = cursor.scan; index <= cursor.bars.length - 3; index += 1) {
+    if (cursor.done[index] !== undefined) continue;
+    const status = windowStatus(cursor.bars, index);
+    if (status.kind === "pending") {
+      if (index < pending) pending = index;
+      continue;
+    }
+    cursor.done[index] = status.kind === "hit" ? "hit" : "none";
+    if (status.kind === "hit") {
+      for (const direction of status.directions) {
+        if (direction === "bull") cursor.bull = Math.min(cursor.bull ?? status.k1, status.k1);
+        else cursor.bear = Math.min(cursor.bear ?? status.k1, status.k1);
+      }
+    }
+  }
+  cursor.scan = pending === cursor.bars.length ? Math.max(0, cursor.bars.length - 2) : pending;
+}
+
+type WindowStatus =
+  | { kind: "pending" }
+  | { kind: "none" }
+  | { kind: "hit"; directions: Direction[]; k1: number };
+
+function windowStatus(bars: readonly Bar[], i: number): WindowStatus {
+  if (i < 0 || i + 2 >= bars.length) return { kind: "pending" };
+  const k1 = withGapBody(bars[i - 1], bars[i]!);
+  const k2 = withGapBody(bars[i], bars[i + 1]!);
+  const k3 = withGapBody(bars[i + 1], bars[i + 2]!);
+  if (engulfs(k3, k2)) return engulfStatus(bars, i + 2, i);
+  const directions = matchWindow(k1, k2, k3);
+  if (directions.length === 0) return { kind: "none" };
+  return { kind: "hit", directions, k1: i };
+}
+
+function engulfStatus(bars: readonly Bar[], index: number, k1: number): WindowStatus {
+  if (index <= 0 || index >= bars.length || index - 2 < 0) return { kind: "pending" };
+  const outer = withGapBody(bars[index - 1], bars[index]!);
+  const inner = withGapBody(bars[index - 2], bars[index - 1]!);
+  const direction = candleDirection(outer);
+  if (direction === null) return { kind: "none" };
+  const excess = direction === "bull" ? outer.high - inner.high : inner.low - outer.low;
+  const length = inner.high - inner.low;
+  if (excess > length * 0.5) return { kind: "hit", directions: [direction], k1 };
+  if (index + 1 >= bars.length) return { kind: "pending" };
+  const next = withGapBody(bars[index], bars[index + 1]!);
+  if (engulfs(next, outer)) return engulfStatus(bars, index + 1, k1);
+  const breakHigh = next.high > outer.high;
+  const breakLow = next.low < outer.low;
+  if (breakHigh === breakLow) return { kind: "none" };
+  return { kind: "hit", directions: [breakHigh ? "bull" : "bear"], k1 };
+}
+
 function levelTimes(item: AnalyzeResult): { K1: string; K2: string; Confirm: string } {
   const byName = new Map(item.levels.map((entry) => [entry.name, entry.time]));
   return {

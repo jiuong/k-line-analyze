@@ -21,7 +21,11 @@ export function findSwingLegs(bars: readonly Bar[], swingSpan = 2): SwingLeg[] {
   if (!Array.isArray(bars)) {
     throw new TypeError("findSwingLegs: bars must be an array");
   }
-  const swings = findSwings(bars, swingSpan);
+  return swingLegsFromSwings(findSwings(bars, swingSpan));
+}
+
+/** Pair an already collapsed swing list. Same rules as `findSwingLegs`. */
+export function swingLegsFromSwings(swings: readonly Swing[]): SwingLeg[] {
   const legs: SwingLeg[] = [];
   for (let i = 0; i < swings.length - 1; i++) {
     const start = swings[i]!;

@@ -133,6 +133,7 @@ export async function loadBarsWithMeta(
     const remote = await fetchBarsWithMeta(query, {
       baseUrl: options.baseUrl,
       fetchImpl: options.fetchImpl,
+      timeoutMs: options.timeoutMs,
     });
     const clipped = clipBarsToQuery(remote.data, query);
     const writtenPath = await writeBarsFixture(

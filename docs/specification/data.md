@@ -44,7 +44,7 @@ Path: encode `+` in symbols (e.g. `XAUUSD%2B`). Alias resolution is server-side;
 
 Params: `FetchBarsParams` — `{ symbol, timeframe, from?, to?, count? }` ([`src/types/bars.ts`](../../src/types/bars.ts)).
 
-Options: `baseUrl?`, `fetchImpl?` (defaults: `process.env.MT5_BASE_URL`, global `fetch`).
+Options: `baseUrl?`, `fetchImpl?`, `timeoutMs?` (defaults: `process.env.MT5_BASE_URL`, global `fetch`, `MT5_FETCH_TIMEOUT_MS` = 5000).
 
 ### Environment
 
@@ -64,6 +64,7 @@ Options: `baseUrl?`, `fetchImpl?` (defaults: `process.env.MT5_BASE_URL`, global 
 ### Fetch behaviors
 
 - Accept HTTP 200 with `meta.degraded` (service local fallback).
+- Abort the HTTP request after `timeoutMs` (default 5s) and surface the abort to the caller.
 - Propagate network / 4xx / 5xx as `Mt5ApiError` or equivalent; never invent bars.
 - Unit tests mock HTTP; do not hit live MT5 in CI unit tests.
 

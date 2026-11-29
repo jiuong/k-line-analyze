@@ -59,7 +59,7 @@ type ResolveConflictInput = {
 
 ## 周期快照
 
-`cycleSnapshot` 只调用已有分类，不新增检测。可选 `swingSpan` 转给接受该参数的分类，默认 `2`。`edgeBand` 默认 `0.25`，必须是 `(0, 0.5)` 里的有限数，否则抛 `TypeError`。空数组抛 `TypeError`。
+`cycleSnapshot` 只调用已有分类，不新增检测。可选 `swingSpan` 转给接受该参数的分类，默认 `2`。`edgeBand` 默认 `0.25`，必须是 `(0, 0.5)` 里的有限数，否则抛 `TypeError`。空数组抛 `TypeError`。考核窗口上若已建市场带，且当前 K 线是该带的前缀、`swingSpan` / `edgeBand` 一致，则直接读带上的格子。
 
 含最后一根开盘时间的结构，按这个顺序取第一类：
 
@@ -78,7 +78,7 @@ type ResolveConflictInput = {
 
 ## 反转四步
 
-`reversalSequence(bars, direction)` 在整段前缀上查看已有分类。空数组或非法方向抛 `TypeError`。可选 `swingSpan` 默认 `2`。
+`reversalSequence(bars, direction)` 在整段前缀上查看已有分类。空数组或非法方向抛 `TypeError`。可选 `swingSpan` 默认 `2`。考核窗口上若已建市场带，且当前 K 线是该带的前缀、`swingSpan` 一致，则直接读带上对应方向的格子。
 
 | 字段 | 多单 | 空单 |
 |------|------|------|

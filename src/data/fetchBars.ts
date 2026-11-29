@@ -18,10 +18,15 @@ export class Mt5ApiError extends Error {
   }
 }
 
+/** Abort an MT5 bars request that has not responded. */
+export const MT5_FETCH_TIMEOUT_MS = 5_000;
+
 export type FetchBarsOptions = {
   /** Defaults to `process.env.MT5_BASE_URL` */
   baseUrl?: string;
   fetchImpl?: typeof fetch;
+  /** Defaults to {@link MT5_FETCH_TIMEOUT_MS}. */
+  timeoutMs?: number;
 };
 
 export function resolveMt5BaseUrl(explicit?: string): string {
@@ -32,6 +37,14 @@ export function resolveMt5BaseUrl(explicit?: string): string {
     );
   }
   return raw.replace(/\/+$/, "");
+}
+
+function resolveTimeout(timeoutMs: number | undefined): number {
+  const value = timeoutMs ?? MT5_FETCH_TIMEOUT_MS;
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new TypeError("fetchBars: timeoutMs must be a finite number > 0");
+  }
+  return value;
 }
 
 function encodeSymbolPath(symbol: string): string {
@@ -97,7 +110,9 @@ export async function fetchBarsWithMeta(
   }
 
   const url = buildBarsUrl(baseUrl, params);
-  const res = await fetchImpl(url);
+  const res = await fetchImpl(url, {
+    signal: AbortSignal.timeout(resolveTimeout(options.timeoutMs)),
+  });
 
   let body: unknown;
   try {
