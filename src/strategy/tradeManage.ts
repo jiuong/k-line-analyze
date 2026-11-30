@@ -22,6 +22,8 @@ export function assembleTradeManager(judges: readonly TradeJudge[]): TradeManage
       throw new TypeError("assembleTradeManager: each judge must be a function");
     }
   }
+  const cycles = new Map<number, ReturnType<typeof cycleSnapshot>>();
+  const stepsByBar = new Map<string, ReturnType<typeof reversalSequence>>();
   return (state) => {
     const opinions: TradeOpinion[] = [];
     for (const judge of judges) {
@@ -30,6 +32,19 @@ export function assembleTradeManager(judges: readonly TradeJudge[]): TradeManage
         throw new TypeError("assembleTradeManager: a judge must return an array");
       }
       opinions.push(...produced);
+    }
+    // No opinion means no action; skip the cycle and reversal classifiers.
+    if (opinions.length === 0) return undefined;
+    let cycle = cycles.get(state.bar.time);
+    if (cycle === undefined) {
+      cycle = cycleSnapshot(state.barsThroughClose);
+      cycles.set(state.bar.time, cycle);
+    }
+    const stepsKey = `${state.bar.time}:${state.direction}`;
+    let steps = stepsByBar.get(stepsKey);
+    if (steps === undefined) {
+      steps = reversalSequence(state.barsThroughClose, state.direction);
+      stepsByBar.set(stepsKey, steps);
     }
     const actions = resolveTradeConflict({
       direction: state.direction,
@@ -42,9 +57,9 @@ export function assembleTradeManager(judges: readonly TradeJudge[]): TradeManage
         state.direction === "up"
           ? state.bar.close > state.averageEntry
           : state.bar.close < state.averageEntry,
-      cycle: cycleSnapshot(state.barsThroughClose),
+      cycle,
       opinions,
-      steps: reversalSequence(state.barsThroughClose, state.direction),
+      steps,
     });
     const normalized = normalizeJudgeResult(
       actions,
