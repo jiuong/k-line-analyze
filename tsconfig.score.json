@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": ".score-dist",
+    "rootDir": ".",
+    "declaration": false,
+    "noEmitOnError": false,
+    "incremental": false
+  },
+  "include": [
+    "src/**/*.ts",
+    "scripts/score-assess.ts",
+    "scripts/score-prompt.ts",
+    "scripts/python-resolver.ts"
+  ],
+  "exclude": ["dist", "node_modules", ".score-dist"]
+}

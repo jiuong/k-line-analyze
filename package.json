@@ -11,7 +11,9 @@
     "dev": "vite",
     "test": "vitest run",
     "test:watch": "vitest",
-    "pull-bars": "tsx scripts/pull-bars.ts"
+    "pull-bars": "tsx scripts/pull-bars.ts",
+    "score": "node scripts/score-cli.mjs",
+    "score:tsx": "tsx scripts/score-assess.ts"
   },
   "dependencies": {
     "@trading-playback/kline-chart": "file:../trading-playback/packages/kline-chart",

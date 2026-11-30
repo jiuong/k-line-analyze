@@ -3,6 +3,10 @@ dist/
 .env
 *.log
 
+# Locally generated score reports and the no-tsx build
+reports/
+.score-dist/
+
 # Local MT5 bar dumps — pull via `npm run pull-bars`; do not commit
 testdata/bars/**
 !testdata/bars/.gitkeep

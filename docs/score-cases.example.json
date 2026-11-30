@@ -1,0 +1,77 @@
+[
+  {
+    "label": "M5 second-entry core / TP1 / 2 entries",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-02T06:00",
+    "to": "2026-11-07T05:00",
+    "function": "measureSecondEntry",
+    "target": "TP1",
+    "entryCount": 2,
+    "swingSpan": 2,
+    "majorSwingSpan": 3,
+    "entrySwingSpan": 1,
+    "tickSize": 0.01,
+    "overlap": "none",
+    "judges": "core",
+    "trades": true
+  },
+  {
+    "label": "M5 second-entry TP2 / no-judge vs core",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-02T06:00",
+    "to": "2026-11-07T05:00",
+    "function": "measureSecondEntry",
+    "target": "TP2",
+    "entryCount": 1,
+    "judges": ["none", "core"]
+  },
+  {
+    "label": "M5 failed breakout / TP2 / rounded stops",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-02T06:00",
+    "to": "2026-11-07T05:00",
+    "function": "measureFailedBreakout",
+    "target": "TP2",
+    "tickSize": 0.01,
+    "overlap": "partial,nested",
+    "trades": true
+  },
+  {
+    "label": "M5 wedge / tight level tolerance",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-02T06:00",
+    "to": "2026-11-07T05:00",
+    "function": "measureWedge",
+    "priceTolerance": 0.05,
+    "trades": true
+  },
+  {
+    "label": "M5 explicit judgeSets",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-03T00:00",
+    "to": "2026-11-05T00:00",
+    "function": "measureSecondEntry",
+    "target": "TP1",
+    "judgeSets": [
+      ["judgeTrendBar"],
+      ["judgeTrendBar", "judgeInsideBar"],
+      ["judgeExtremeRetest", "judgeTrendBar", "judgeInsideBar"]
+    ]
+  },
+  {
+    "label": "H1 second-entry core / late window",
+    "symbol": "XAUUSD",
+    "timeframe": "H1",
+    "from": "2026-11-16T12:00",
+    "to": "2026-11-17T23:00",
+    "function": "measureSecondEntry",
+    "target": "TP1",
+    "swingSpan": 3,
+    "judges": "core"
+  }
+]

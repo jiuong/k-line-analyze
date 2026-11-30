@@ -8,7 +8,7 @@ import { majorTrendReversalCandidates } from "../analyze/measureMajorTrendRevers
 import { classifyMajorTrendReversal } from "../analyze/classifyMajorTrendReversal.js";
 import { secondEntryCandidates } from "../analyze/measureSecondEntry.js";
 import { resolveSecondEntryJudges } from "./secondEntryJudges.js";
-import { classifySecondEntry } from "../analyze/classifySecondEntry.js";
+import { classifySecondEntry, type ClassifySecondEntryOptions } from "../analyze/classifySecondEntry.js";
 import { wedgeCandidates } from "../analyze/measureWedge.js";
 import { classifyWedge } from "../analyze/classifyWedge.js";
 import type { Bar } from "../types/bars.js";
@@ -54,8 +54,24 @@ export type ScoreEntryOptions = {
   entryCount?: number;
   overlap?: Partial<PatternOverlap>;
   swingSpan?: number;
+  /** Price rounding for stop placement / level matching. */
+  tickSize?: number;
+  /** Level-match tolerance; only the level-based functions accept it. */
+  priceTolerance?: number;
+  /** Second entry only: span for pullback-window hinge legs (default 1). */
+  entrySwingSpan?: number;
+  /** Second entry only: span for trend majors (overrides `swingSpan`). */
+  majorSwingSpan?: number;
   /** Replaces the classifier. Tests use this to feed entries. */
   detect?: ScoreDetect;
+};
+
+/** Per-function knobs forwarded to the `measure*` / `classify*` layer. */
+export type ScoreMeasureOptions = {
+  tickSize?: number;
+  priceTolerance?: number;
+  entrySwingSpan?: number;
+  majorSwingSpan?: number;
 };
 
 export type ScoreReport = {
@@ -107,39 +123,60 @@ export function detectScoreSetups(
   swingSpan?: number,
   judges?: readonly ScoreJudgeId[],
   entryCount?: number,
+  measure: ScoreMeasureOptions = {},
 ): SetupCandidate[] {
   const chosen = assertScoreTarget(functionId, target);
-  const span = swingSpan === undefined ? undefined : { swingSpan };
   switch (functionId) {
-    case "measureSecondEntry":
+    case "measureSecondEntry": {
+      const majorSwingSpan = measure.majorSwingSpan ?? swingSpan;
+      const classify: ClassifySecondEntryOptions = {
+        ...(measure.tickSize !== undefined ? { tickSize: measure.tickSize } : {}),
+        ...(entryCount !== undefined ? { entryCount } : {}),
+        ...(majorSwingSpan !== undefined ? { majorSwingSpan } : {}),
+        ...(measure.entrySwingSpan !== undefined
+          ? { entrySwingSpan: measure.entrySwingSpan }
+          : {}),
+      };
       return attachTradeJudges(
-        secondEntryCandidates(
-          classifySecondEntry(bars, secondEntryClassifyOptions(span, entryCount)),
-          chosen ?? "TP1",
-        ),
+        secondEntryCandidates(classifySecondEntry(bars, classify), chosen ?? "TP1"),
         resolveSecondEntryJudges(judges),
       );
+    }
     case "measureFailedBreakout":
-      return failedBreakoutCandidates(classifyFailedBreakout(bars), chosen ?? "TP1");
+      return failedBreakoutCandidates(
+        classifyFailedBreakout(bars, {
+          ...(measure.tickSize !== undefined ? { tickSize: measure.tickSize } : {}),
+        }),
+        chosen ?? "TP1",
+      );
     case "measureBreakoutPullback":
-      return breakoutPullbackCandidates(classifyBreakoutPullback(bars, span));
+      return breakoutPullbackCandidates(
+        classifyBreakoutPullback(bars, levelClassifyOptions(swingSpan, measure)),
+      );
     case "measureWedge":
-      return wedgeCandidates(classifyWedge(bars, span));
+      return wedgeCandidates(classifyWedge(bars, levelClassifyOptions(swingSpan, measure)));
     case "measureMajorTrendReversal":
-      return majorTrendReversalCandidates(classifyMajorTrendReversal(bars, span));
+      return majorTrendReversalCandidates(
+        classifyMajorTrendReversal(bars, levelClassifyOptions(swingSpan, measure)),
+      );
     case "measureDoubleTopBottom":
-      return doubleTopBottomCandidates(classifyDoubleTopBottom(bars, span));
+      return doubleTopBottomCandidates(
+        classifyDoubleTopBottom(bars, levelClassifyOptions(swingSpan, measure)),
+      );
   }
 }
 
-function secondEntryClassifyOptions(
-  span: { swingSpan: number } | undefined,
-  entryCount: number | undefined,
-): { swingSpan?: number; entryCount?: number } | undefined {
-  if (span === undefined && entryCount === undefined) return undefined;
+/** `swingSpan` + the level-matching knobs shared by four classifiers. */
+function levelClassifyOptions(
+  swingSpan: number | undefined,
+  measure: ScoreMeasureOptions,
+): { swingSpan?: number; tickSize?: number; priceTolerance?: number } {
   return {
-    ...(span ?? {}),
-    ...(entryCount !== undefined ? { entryCount } : {}),
+    ...(swingSpan !== undefined ? { swingSpan } : {}),
+    ...(measure.tickSize !== undefined ? { tickSize: measure.tickSize } : {}),
+    ...(measure.priceTolerance !== undefined
+      ? { priceTolerance: measure.priceTolerance }
+      : {}),
   };
 }
 
@@ -180,6 +217,18 @@ export function scoreEntrySetups(
       options.swingSpan,
       options.judges,
       options.entryCount,
+      {
+        ...(options.tickSize !== undefined ? { tickSize: options.tickSize } : {}),
+        ...(options.priceTolerance !== undefined
+          ? { priceTolerance: options.priceTolerance }
+          : {}),
+        ...(options.entrySwingSpan !== undefined
+          ? { entrySwingSpan: options.entrySwingSpan }
+          : {}),
+        ...(options.majorSwingSpan !== undefined
+          ? { majorSwingSpan: options.majorSwingSpan }
+          : {}),
+      },
     ));
 
   const live: LiveTrade[] = [];

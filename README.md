@@ -17,7 +17,7 @@ npm install
 cp .env.example .env   # set MT5_BASE_URL if needed
 ```
 
-Requires Node.js 18+. Default base URL: `http://127.0.0.1:8000/api/v1`. The review page uses that default when `.env` is absent.
+Requires Node.js 18+. The dev page, `npm run score` and `npm run pull-bars` all read `MT5_BASE_URL` from `.env` (a real environment variable wins over the file), and fall back to `http://127.0.0.1:8000/api/v1` for the review page when neither is set.
 
 ## Pull local test K-line data
 
@@ -32,7 +32,7 @@ npm run pull-bars -- --symbol XAUUSD --timeframe M5 \
   --from 2024-01-01T00:00:00Z --to 2024-01-02T00:00:00Z
 ```
 
-Optional: `--out <path>`, `--base-url <url>`. Env: `MT5_BASE_URL`.
+Optional: `--out <path>`, `--base-url <url>`. Env: `MT5_BASE_URL` — exported or read from `.env` (the shell variable wins).
 
 Fixture shape: `{ data, meta, pulledAt }` (same as MT5 API envelope). Load in tests via `loadBarsFixture` from `src/data/loadBarsFixture.ts`. Unit tests mock HTTP / use synthetic bars — they do **not** call live MT5.
 
@@ -49,6 +49,95 @@ npm run dev
 Opens a Vite canvas on `http://127.0.0.1:5173`. Symbol and timeframe lists come from `../trading-playback/config/trading.json` (`GET /api/catalog`). From / To use the calendar control and are sent as UTC Unix seconds. Bars load through `GET /api/bars` (`loadBarsWithMeta`: local hit, otherwise MT5, offline when local coverage exists). Analysis stays off until a sidebar checkbox is enabled. Each measure/classify appears once; checking it draws that function's full results only (no parent/child cascade). The page shows `Analyzing…` and yields two frames before sync `runReview`; overlapping Second entry / Swing trend checks share one swing (and one second-entry classify) pass. Reloading bars clears overlays first so a new time window paints before analysis re-runs. Swing trend has Small-cycle trends and Entry count toggles, both off by default. Pan, zoom, and the crosshair come from `@trading-playback/kline-chart` via `attachPointerInteraction`. Sibling checkouts required: `../trading-playback` (chart packages built, plus `config/trading.json`). Chart code is imported only from `src/chart/`.
 
 Pattern scoring is a separate page at `http://127.0.0.1:5173/score.html`. It posts `POST /api/score` and shows win rate, expectancy, and payoff ratio. It does not draw candles. Spec: [`docs/spec/score-entry-setups.md`](docs/spec/score-entry-setups.md).
+
+## Run a score assessment from the CLI
+
+`npm run score` runs the same `scoreEntrySetups` pipeline without the page. It loads bars once, scores one or more judge sets, prints progress to stderr, and can write JSON, CSV, or XLSX.
+
+The command compiles the CLI with `tsc` on the first run and caches it in `.score-dist/`; later runs skip the build. This avoids requiring `tsx`/esbuild, which some sandboxes block. `npm run score:tsx` is the direct `tsx` entry.
+
+Run it with no arguments (or `--interactive`) in a terminal to use the arrow-key wizard:
+
+```text
+npm run score
+npm run score -- --interactive
+```
+
+The wizard selects symbol → timeframe → start/end (local date/time) → analysis function → its options (target, entry count, swing span, overlap) → judge functions → output (console/Excel/JSON/CSV). Use `↑/↓` to move, `Enter` to confirm, `Space` to toggle a judge or overlap, and `Esc` to cancel. Interactive mode needs a real TTY; in the DSH agent shell or a redirected pipe it exits with a clear message, so use flags there.
+
+```bash
+# Console: XAUUSD M5, Second entry, TP1, entry count 1, the recommended core judges
+npm run score -- --symbol XAUUSD --timeframe M5 \
+  --from 2026-11-02T06:00 --to 2026-11-07T05:00 \
+  --target TP1 --entry-count 1 --judges core
+
+# Several sets + Excel (Python with openpyxl; auto-detected)
+npm run score -- --symbol XAUUSD --timeframe M5 \
+  --from 2026-11-02T06:00 --to 2026-11-07T05:00 \
+  --target TP1 --entry-count 1 \
+  --judges none --judges structure --judges core --judges all \
+  --trades --out reports/xauusd-second-entry.xlsx
+
+# All 2^9 judge subsets (cap it while experimenting)
+npm run score -- ... --judges subsets --max-combos 32 --out reports/subsets.json
+```
+
+`--from` / `--to` use local Asia/Shanghai wall time when written as `YYYY-MM-DDTHH:mm`; append `Z` for UTC. `--swing-span` changes the major swing span (default 2). Judge presets: `all`, `none`, `core` (`R+V+T`), `structure` (`R`), `bars` (`T+S+I`), `protect` (`L+V+R`), `trend` (`R+T+S+I+C`), `full-minus-doji`. A comma list of judge ids or `file:<path>` (JSON array of id arrays) also works. `--out` takes `.json`, `.csv`, or `.xlsx`. `.xlsx` needs a Python with `openpyxl`: `--python <exe>` wins, then `PYTHON`, then `python`/`python3` on PATH, then the Windows `py -3` launcher, then the Python bundled with DSH (`$DSH_HOME/dsh-runtimes/...`, or `~/.dsh/dsh-runtimes/...` in a plain terminal where `DSH_HOME` is unset). Auto-detected interpreters are probed for `openpyxl` and skipped when it is missing; an explicit `--python`/`PYTHON` is never overridden — when it cannot be used the CLI lists what it tried and how to fix it. Detection runs before scoring, so a broken interpreter fails immediately.
+
+### Batch runs
+
+One invocation can score many conditions and write a single unified output:
+
+```bash
+npm run score -- --batch cases.json --trades --out reports/batch.xlsx
+```
+
+`cases.json` is a JSON array (or `{"cases": [...]}`); each case may set `label`, `symbol`, `timeframe`, `from`, `to`, `function`, `target`, `entryCount`, `swingSpan`, `tickSize`, `priceTolerance`, `entrySwingSpan`, `majorSwingSpan`, `overlap`, `judges` and `judgeSets`, plus `trades`. Top-level flags act as defaults for cases that omit a field, so a batch that only varies the range stays short:
+
+```json
+[
+  { "label": "sec-core", "symbol": "XAUUSD", "from": "2026-11-02T06:00", "to": "2026-11-07T05:00", "judges": "core" },
+  { "label": "failed-tp2", "symbol": "XAUUSD", "from": "2026-11-02T06:00", "to": "2026-11-07T05:00", "function": "measureFailedBreakout", "target": "TP2" }
+]
+```
+
+`judges` accepts a preset string, a comma list, `subsets`, or an array of specs (`["core", "none"]` = two judge sets); `judgeSets` takes raw id arrays (`[["judgeTrendBar"], ["judgeTrendBar","judgeDoji"]]`). `--case '<json>'` adds one inline case and is repeatable. Bars are loaded once per distinct `(symbol, timeframe, from, to)`, so cases that share a window do not re-read or re-fetch. Each run gets a `Run ID` (`R<local timestamp>-<ordinal>`) plus a `Case` label (auto-derived from symbol/range/function when omitted). A full example that exercises every field lives in [docs/score-cases.example.json](docs/score-cases.example.json).
+
+### Function parameters (`measure*`)
+
+Each analysis function forwards its own knobs to the classifier:
+
+| Function | Knobs |
+| --- | --- |
+| all | `--tick-size` (price rounding for stops/levels) |
+| `measureBreakoutPullback`, `measureWedge`, `measureMajorTrendReversal`, `measureDoubleTopBottom` | `--swing-span`, `--price-tolerance` |
+| `measureSecondEntry` | `--entry-count`, `--swing-span` / `--major-swing-span`, `--entry-swing-span`, `--tick-size` |
+| `measureFailedBreakout` | `--tick-size` |
+
+`--price-tolerance` defaults to `0.25 ×` the average bar range; a smaller value requires tighter level matches (fewer candidates), a larger one accepts looser matches. `--major-swing-span` overrides `--swing-span` for second entry, and `--entry-swing-span` widens the hinge legs inside pullbacks (default 1). Passing a knob the chosen function does not read is an error, so a typo cannot silently do nothing. The same names are accepted per case in a batch (`tickSize`, `priceTolerance`, `entrySwingSpan`, `majorSwingSpan`), and the values actually used are echoed in the `fn_params` column/field (`tick=0.01; tol=0.4`) plus the structured `config` of the JSON report.
+
+### Output layout and `--append`
+
+`--append` adds to an existing `--out` file instead of overwriting it:
+
+```bash
+npm run score -- --batch more-cases.json --out reports/batch.xlsx --append
+```
+
+- `.xlsx` — `Summary` is a flat table (one row per run × judge set, `Run ID` first), `Runs` holds one row per run (config, bars, judge-set count), `Trades` holds trade rows tagged with `Run ID`, `Judges` is the legend. Appending verifies each sheet's header still matches the current columns and then writes below the last data row; a workbook from the older single-sheet layout is rejected with a message instead of being mixed in.
+- `.csv` — the same flat `Summary` columns (`run_id`, `run_at`, `case`, config columns, metrics). Appending requires an identical header row.
+- `.json` — `{"schemaVersion": 2, "generatedAt", "runs": [...]}`, one entry per run with its config, bars and rows. Appending pushes new runs onto `runs`.
+
+The interactive wizard writes the same layout (one run). `--append` works there too, as long as the target file already uses it.
+
+The CLI is safe to launch as a background job (progress goes to stderr):
+
+```powershell
+Start-Job { npm run score -- ... --out reports/score.xlsx }
+# or: npm run score -- ... *> reports/score.log
+```
+
+The full 9-judge set is the most expensive; start with `--judges core` or `--judges none` for a quick baseline.
 
 ## Generate an analysis function
 
