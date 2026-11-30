@@ -46,6 +46,8 @@ Params: `FetchBarsParams` — `{ symbol, timeframe, from?, to?, count? }` ([`src
 
 Options: `baseUrl?`, `fetchImpl?`, `timeoutMs?` (defaults: `process.env.MT5_BASE_URL`, global `fetch`, `MT5_FETCH_TIMEOUT_MS` = 5000).
 
+The library itself only reads `process.env`; the Node entry points (`npm run score`, `npm run pull-bars`) load `.env` first via [`src/config/env.ts`](../../src/config/env.ts), and a real environment variable always wins over the file. Vite's dev server loads `.env` itself.
+
 ### Environment
 
 | Var | Example |

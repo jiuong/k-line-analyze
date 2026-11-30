@@ -33,7 +33,8 @@ export function resolveMt5BaseUrl(explicit?: string): string {
   const raw = explicit ?? process.env.MT5_BASE_URL;
   if (!raw?.trim()) {
     throw new Error(
-      "MT5_BASE_URL is not set. Example: http://127.0.0.1:8000/api/v1",
+      "MT5_BASE_URL is not set. Set it in the environment or in .env " +
+        "(see .env.example), e.g. http://127.0.0.1:8000/api/v1",
     );
   }
   return raw.replace(/\/+$/, "");
@@ -110,9 +111,22 @@ export async function fetchBarsWithMeta(
   }
 
   const url = buildBarsUrl(baseUrl, params);
-  const res = await fetchImpl(url, {
-    signal: AbortSignal.timeout(resolveTimeout(options.timeoutMs)),
-  });
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      signal: AbortSignal.timeout(resolveTimeout(options.timeoutMs)),
+    });
+  } catch (err) {
+    // Keep typed API errors from an injected fetch impl intact for callers.
+    if (err instanceof Mt5ApiError) throw err;
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Mt5ApiError(
+      "NETWORK",
+      `cannot reach MT5 at ${baseUrl} (${reason}). ` +
+        `Check MT5_BASE_URL and that the service is running.`,
+      0,
+    );
+  }
 
   let body: unknown;
   try {

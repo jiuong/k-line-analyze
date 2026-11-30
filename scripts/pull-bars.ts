@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import path from "node:path";
+import { loadProjectEnv } from "../src/config/env.js";
 import {
   barsFixtureFileName,
   fetchBarsWithMeta,
@@ -47,6 +48,7 @@ Options:
 
 Env:
   MT5_BASE_URL   e.g. http://127.0.0.1:8000/api/v1
+                 Read from .env (process env wins), unless --base-url is given.
 `);
 }
 
@@ -81,6 +83,8 @@ function parseArgs(argv: string[]): {
 }
 
 async function main(): Promise<void> {
+  // Pull MT5_BASE_URL (and friends) from `.env`; a real env var still wins.
+  loadProjectEnv();
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     printUsage();
