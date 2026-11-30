@@ -1,0 +1,31 @@
+[
+  {
+    "label": "M5 explicit judgeSets",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-09-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureSecondEntry",
+    "target": "TP1",
+    "entryCount": 1,
+    "judgeSets": [
+      [
+        "judgeExtremeRetest",
+        "judgeReversalSignal",
+        "judgeSignalBar",
+        "judgeTrendBar",
+        "judgeInsideBar",
+        "judgeTrendlineBreak",
+        "judgeClimax",
+        "judgeDoji"
+      ],
+      [],
+      ["judgeExtremeRetest"],
+      ["judgeReversalSignal"],
+      ["judgeExtremeRetest", "judgeReversalSignal", "judgeSignalBar"],
+      ["judgeTrendBar"],
+      ["judgeClimax"],
+      ["judgeDoji"]
+    ]
+  }
+]
