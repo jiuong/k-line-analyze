@@ -5,7 +5,7 @@ import { classifyTrendlineBreak } from "../analyze/classifyTrendlineBreak.js";
 import type { AnalyzeResult } from "../types/analysis.js";
 import type { Bar } from "../types/bars.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
-import { barIndexAt, toTimeString } from "../utils/time.js";
+import { barIndexAt } from "../utils/time.js";
 import { readMarketSteps } from "./marketTape.js";
 import type { ReversalSteps } from "./resolveTradeConflict.js";
 
