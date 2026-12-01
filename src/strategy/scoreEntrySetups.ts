@@ -43,6 +43,11 @@ export type IntervalRelation = "disjoint" | "partial" | "nested" | "outer";
 
 export type ScoreDetect = (prefix: readonly Bar[]) => readonly SetupCandidate[];
 
+/** One step inside a single judge set. `index` is 1-based and is the item about to run. */
+export type ScoreSetProgress =
+  | { phase: "detect" }
+  | { phase: "filter" | "settle"; index: number; total: number };
+
 export type ScoreEntryOptions = {
   from: string | number;
   to?: string | number;
@@ -64,6 +69,8 @@ export type ScoreEntryOptions = {
   majorSwingSpan?: number;
   /** Replaces the classifier. Tests use this to feed entries. */
   detect?: ScoreDetect;
+  /** Omitted means no progress events. The page and the score API omit it. */
+  onProgress?: (progress: ScoreSetProgress) => void;
 };
 
 /** Per-function knobs forwarded to the `measure*` / `classify*` layer. */
@@ -207,6 +214,7 @@ export function scoreEntrySetups(
     return emptyReport(options.functionId);
   }
 
+  options.onProgress?.({ phase: "detect" });
   const window = bars.slice(0, endIndex + 1);
   buildMarketTape(window);
   const detect = options.detect ?? ((prefix: readonly Bar[]) =>
@@ -246,7 +254,13 @@ export function scoreEntrySetups(
   }
   ranked.sort((left, right) => left.entryUnix - right.entryUnix || left.order - right.order);
 
-  for (const item of ranked) {
+  for (let filterIndex = 0; filterIndex < ranked.length; filterIndex += 1) {
+    const item = ranked[filterIndex]!;
+    options.onProgress?.({
+      phase: "filter",
+      index: filterIndex + 1,
+      total: ranked.length,
+    });
     const entryIndex = lastAtOrBefore(window, item.entryUnix);
     if (entryIndex < 0) continue;
     retainLive(live, window.slice(0, entryIndex + 1));
@@ -271,7 +285,13 @@ export function scoreEntrySetups(
   }
 
   const trades: SetupTrade[] = [];
-  for (const candidate of accepted) {
+  for (let settleIndex = 0; settleIndex < accepted.length; settleIndex += 1) {
+    const candidate = accepted[settleIndex]!;
+    options.onProgress?.({
+      phase: "settle",
+      index: settleIndex + 1,
+      total: accepted.length,
+    });
     const settled = settleSetup(window, candidate);
     if ("trade" in settled) trades.push(settled.trade);
     else invalid.push(settled.invalid);

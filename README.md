@@ -56,6 +56,21 @@ Pattern scoring is a separate page at `http://127.0.0.1:5173/score.html`. It pos
 
 The command compiles the CLI with `tsc` on the first run and caches it in `.score-dist/`; later runs skip the build. This avoids requiring `tsx`/esbuild, which some sandboxes block. `npm run score:tsx` is the direct `tsx` entry.
 
+Progress goes to stderr: the start line gives the case/set totals, each case line gives symbol, timeframe, range, and function, bar loading shows its source and duration, and each judge set reports its own step while it runs. `detect` is the one classify of the window. `filter 12/40` is the candidate about to be checked. `settle 3/18` is the trade about to be settled. A terminal rewrites that line in place. A redirected log keeps one line per step, with the same prefix. When the set finishes, its counters, duration, overall percentage, and an ETA estimated from the sets already done are appended to the last step line. The run ends with a total duration and error count. `--no-console` / `--quiet` only hide the result table; progress stays, so redirected background logs keep it:
+
+```text
+score: start 2026-12-01 22:50 — 2 case(s), 12 set(s)
+score: case 1/2 — M5 explicit judgeSets · XAUUSD M5 · 2026-09-07 06:00 → 2026-11-28 05:00 · measureSecondEntry TP1 · swingSpan=2 · overlap=none
+score: bars loading ... 11,177 (local, 61ms)
+[case 1/2 · set 1/8 · run 1/12] all ... detect
+[case 1/2 · set 1/8 · run 1/12] all ... filter 12/40
+[case 1/2 · set 1/8 · run 1/12] all ... settle 3/18 trades=42 filled=40 win=22 loss=17 open=1 unfill=1 skip=0 inval=0 winRate=54.8% expR=0.32 payoff=1.80 (12.3s · 8% · ETA ~2m 27s)
+...
+score: done — 2 case(s), 12 set(s) in 2m 58s, 1 error(s)
+```
+
+If loading or writing fails, the unfinished line is closed first and the error prints as `score: failed — … (after …)`.
+
 Run it with no arguments (or `--interactive`) in a terminal to use the arrow-key wizard:
 
 ```text

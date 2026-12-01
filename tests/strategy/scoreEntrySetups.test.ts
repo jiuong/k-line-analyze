@@ -6,6 +6,7 @@ import {
   detectScoreSetups,
   intervalRelation,
   scoreEntrySetups,
+  type ScoreSetProgress,
 } from "../../src/strategy/scoreEntrySetups.js";
 
 const T0 = 1_700_000_000;
@@ -219,7 +220,73 @@ describe("scoreEntrySetups", () => {
     ).toThrow(/single target/);
   });
 
+  it("reports detect, then each candidate, then each settled trade", () => {
+    const events: ScoreSetProgress[] = [];
+    let sawDetect = false;
+    const report = scoreEntrySetups(series(), {
+      from: time(0),
+      functionId: "measureSecondEntry",
+      detect: () => {
+        expect(events).toEqual([{ phase: "detect" }]);
+        sawDetect = true;
+        return [
+          candidate({
+            entryTime: time(0),
+            range: { start: time(0), end: time(0) },
+          }),
+          candidate({
+            entryTime: time(3),
+            entry: 11,
+            stop: 9,
+            target: 16,
+            range: { start: time(3), end: time(3) },
+          }),
+        ];
+      },
+      onProgress: (event) => {
+        if (event.phase !== "detect") expect(sawDetect).toBe(true);
+        events.push(event);
+      },
+    });
+    expect(report.trades).toHaveLength(2);
+    expect(events).toEqual([
+      { phase: "detect" },
+      { phase: "filter", index: 1, total: 2 },
+      { phase: "filter", index: 2, total: 2 },
+      { phase: "settle", index: 1, total: 2 },
+      { phase: "settle", index: 2, total: 2 },
+    ]);
+  });
+
+  it("reports detect only when every entry is outside the window", () => {
+    const events: ScoreSetProgress[] = [];
+    const report = scoreEntrySetups(series(), {
+      from: time(3),
+      functionId: "measureSecondEntry",
+      detect: () => [candidate({ entryTime: time(0) })],
+      onProgress: (event) => events.push(event),
+    });
+    expect(report.trades).toEqual([]);
+    expect(events).toEqual([{ phase: "detect" }]);
+  });
+
+  it("reports a filter step and no settle when the only candidate is invalid", () => {
+    const events: ScoreSetProgress[] = [];
+    const report = scoreEntrySetups([bar(0, 11, 9)], {
+      from: time(0),
+      functionId: "measureSecondEntry",
+      detect: () => [candidate({ entryTime: time(0), target: 9 })],
+      onProgress: (event) => events.push(event),
+    });
+    expect(report.invalid).toHaveLength(1);
+    expect(events).toEqual([
+      { phase: "detect" },
+      { phase: "filter", index: 1, total: 1 },
+    ]);
+  });
+
   it("returns an empty report when the window is after the last bar", () => {
+    const events: ScoreSetProgress[] = [];
     const report = scoreEntrySetups([bar(0, 11, 9)], {
       from: time(3),
       to: time(4),
@@ -227,8 +294,10 @@ describe("scoreEntrySetups", () => {
       detect: () => {
         throw new Error("detect should not run");
       },
+      onProgress: (event) => events.push(event),
     });
     expect(report.trades).toEqual([]);
     expect(report.stats.expectancy).toBeNull();
+    expect(events).toEqual([]);
   });
 });

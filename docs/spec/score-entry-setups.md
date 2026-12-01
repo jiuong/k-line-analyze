@@ -1,12 +1,16 @@
 # scoreEntrySetups
 
-Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`, `ui-score-judges`, `score-progress`, `score-entry-count`, `score-pin-rows`, `score-remember-ranges`, `score-quarter-minutes`, `score-history`, `score-cancel`.
+Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`, `ui-score-judges`, `score-progress`, `score-entry-count`, `score-pin-rows`, `score-remember-ranges`, `score-quarter-minutes`, `score-history`, `score-cancel`, `score-set-progress`.
 
 考核每个入场测量函数自己的信号。函数之间各算各的。不拉行情，也不在评分页画 K 线。
 
 ## 输入
 
 ```ts
+type ScoreSetProgress =
+  | { phase: "detect" }
+  | { phase: "filter" | "settle"; index: number; total: number };
+
 function scoreEntrySetups(
   bars: Bar[],
   options: {
@@ -19,6 +23,7 @@ function scoreEntrySetups(
     overlap?: { partial?: boolean; nested?: boolean; outer?: boolean };
     swingSpan?: number;
     detect?: (prefix: readonly Bar[]) => readonly SetupCandidate[];
+    onProgress?: (progress: ScoreSetProgress) => void;
   },
 ): ScoreReport;
 ```
@@ -30,6 +35,8 @@ function scoreEntrySetups(
 `judges` 只给 `measureSecondEntry`。省略时挂上现在的 9 个：趋势线突破、极端回踩、反转信号、高潮、Second entry、趋势 K、信号 K、内包 K、十字星。传入的 id 按这个目录顺序取子集。空数组挂空名单，成交后不再改止损或仓位。其它函数带 `judges` 时，任务体返回 HTTP 400。
 
 `entryCount` 也只给 `measureSecondEntry`。省略等于 2，也就是回调窗里的第 2 次顺势突破。传入的值必须是大于等于 1 的整数。其它函数带了这个字段时，任务体返回 HTTP 400。主趋势 span 仍是 2，细腿 span 仍是 1。复盘和 judge 不读这个字段。
+
+`onProgress` 可选。不传时不调用，页面和 `POST /api/score` 都不传。窗口里没有 K 时也不调用。有窗口时，建市场带之前发一次 `{ phase: "detect" }`。窗口内每一笔候选开始过滤前发 `{ phase: "filter", index, total }`，`index` 从 1 计。收下的每一笔在结算前发 `{ phase: "settle", index, total }`。没有入场就不发 filter 和 settle。按笔上报，不按 K 线。
 
 ## 因果
 

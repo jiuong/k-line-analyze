@@ -22,6 +22,7 @@ import {
 import {
   scoreEntrySetups,
   type PatternOverlap,
+  type ScoreSetProgress,
 } from "../src/strategy/scoreEntrySetups.js";
 import {
   TIME_FRAMES,
@@ -45,6 +46,14 @@ import {
   resolvePython,
   type PythonChoice,
 } from "./python-resolver.js";
+import {
+  estimateEtaMs,
+  formatCount,
+  formatDuration,
+  formatProgressPercent,
+  formatSetPhase,
+  progressTag,
+} from "./score-progress.js";
 
 type Row = {
   name: string;
@@ -671,6 +680,7 @@ function scoreSet(
   bars: Bar[],
   config: Config,
   set: JudgeSet,
+  onProgress?: (progress: ScoreSetProgress) => void,
 ): Row {
   try {
     const options = {
@@ -696,6 +706,7 @@ function scoreSet(
         ? { majorSwingSpan: config.majorSwingSpan }
         : {}),
       overlap: config.overlap,
+      ...(onProgress !== undefined ? { onProgress } : {}),
     };
     const report = scoreEntrySetups(bars, options);
     const stats = report.stats;
@@ -1519,8 +1530,71 @@ async function readCaseSpecs(values: Record<string, unknown>): Promise<CaseSpec[
   return specs;
 }
 
-function caseOutputLabel(index: number, total: number, label: string): string {
-  return total > 1 ? `[${index + 1}/${total}] ${label}` : label;
+let progressOpen = false;
+let runStartedAt: number | null = null;
+
+/** Write part of a progress line; the caller must finish it before another line. */
+function progressAppend(text: string): void {
+  process.stderr.write(text);
+  progressOpen = true;
+}
+
+function progressEnd(): void {
+  process.stderr.write("\n");
+  progressOpen = false;
+}
+
+function progressClose(): void {
+  if (!progressOpen) return;
+  process.stderr.write("\n");
+  progressOpen = false;
+}
+
+/**
+ * Show the current set phase.
+ * A terminal rewrites the open line. A redirected log keeps one line per step.
+ */
+function progressReplace(text: string): void {
+  if (process.stderr.isTTY) {
+    process.stderr.write(`\r${text}\x1b[K`);
+    progressOpen = true;
+    return;
+  }
+  if (progressOpen) progressEnd();
+  progressAppend(text);
+}
+
+function progressLine(text: string): void {
+  progressClose();
+  process.stderr.write(`${text}\n`);
+}
+
+/** One-line case description for the progress log. */
+function caseDetail(config: Config): string {
+  const range =
+    `${formatLocal(config.from)} → ` +
+    (config.to === undefined ? "last bar" : formatLocal(config.to));
+  const parts = [
+    `${config.symbol} ${config.timeframe}`,
+    range,
+    `${config.functionId}${config.target === undefined ? "" : ` ${config.target}`}`,
+    ...(config.entryCount !== undefined ? [`entryCount=${config.entryCount}`] : []),
+    `swingSpan=${config.swingSpan ?? 2}`,
+    `overlap=${overlapText(config.overlap)}`,
+  ];
+  const knobs = fnParamsText(config);
+  if (knobs !== "—") parts.push(knobs);
+  return parts.join(" · ");
+}
+
+/** Per-set counts shown when a set finishes, matching the result table names. */
+function setSummary(row: Row): string {
+  return (
+    `trades=${row.count} filled=${row.filled} win=${row.wins} loss=${row.losses} ` +
+    `open=${row.open} unfill=${row.unfilled} skip=${row.skipped} inval=${row.invalid} ` +
+    `winRate=${formatPercent(row.winRate)} expR=${formatNumber(row.expectancy)} ` +
+    `payoff=${formatNumber(row.avgPayoffRatio)}`
+  );
 }
 
 function noBarsError(config: Config): Error {
@@ -1703,17 +1777,37 @@ async function main(): Promise<void> {
 
   const stamp = runStamp(new Date());
   const runs: RunOutcome[] = [];
-  const barCache = new Map<string, { bars: Bar[]; source: string }>();
+  const barCache = new Map<
+    string,
+    { bars: Bar[]; source: string; degraded: boolean }
+  >();
+
+  const totalSets = plans.reduce((sum, plan) => sum + plan.sets.length, 0);
+  const runStarted = performance.now();
+  runStartedAt = runStarted;
+  let doneSets = 0;
+  let errorCount = 0;
+  progressLine(
+    `score: start ${formatLocal(Math.floor(Date.now() / 1000))} — ` +
+      `${plans.length} case(s), ${totalSets} set(s)`,
+  );
 
   for (let index = 0; index < plans.length; index += 1) {
     const plan = plans[index]!;
     const config = plan.config;
-    const heading = caseOutputLabel(index, plans.length, plan.label);
-    if (plans.length > 1) console.log(`\n===== ${heading} =====`);
+    const caseStarted = performance.now();
+    let caseErrors = 0;
+    const labelPrefix = plan.label === autoLabel(config) ? "" : `${plan.label} · `;
+    progressLine(
+      `score: case ${index + 1}/${plans.length} — ${labelPrefix}${caseDetail(config)}`,
+    );
 
     const cacheKey = `${config.symbol}|${config.timeframe}|${config.from}|${config.to ?? "last"}`;
     let loaded = barCache.get(cacheKey);
+    const cached = loaded !== undefined;
     if (loaded === undefined) {
+      progressAppend("score: bars loading ... ");
+      const loadStarted = performance.now();
       const warmup = SCORE_WARMUP_BARS * timeframeSeconds(config.timeframe);
       const result = await loadBarsWithMeta(
         {
@@ -1724,32 +1818,61 @@ async function main(): Promise<void> {
         },
         config.baseUrl === undefined ? {} : { baseUrl: config.baseUrl },
       );
-      loaded = { bars: result.data, source: result.source };
+      const loadMs = performance.now() - loadStarted;
+      loaded = {
+        bars: result.data,
+        source: result.source,
+        degraded: result.meta.degraded === true,
+      };
       barCache.set(cacheKey, loaded);
+      progressAppend(
+        `${formatCount(result.data.length)} (` +
+          `${loaded.source}${loaded.degraded ? ", degraded" : ""}, ${formatDuration(loadMs)})`,
+      );
+      progressEnd();
     }
     const bars = loaded.bars;
     if (bars.length === 0) throw noBarsError(config);
+    if (cached) progressLine(`score: bars ${formatCount(bars.length)} (cached)`);
 
     if (consoleEnabled) printConfig(config, bars);
-    process.stderr.write(
-      `score: ${plan.label}: ${plan.sets.length} set(s), ${bars.length} bars\n`,
-    );
 
     const rows: Row[] = [];
     for (let setIndex = 0; setIndex < plan.sets.length; setIndex += 1) {
       const set = plan.sets[setIndex]!;
       const started = performance.now();
-      process.stderr.write(`[${setIndex + 1}/${plan.sets.length}] ${set.name} ... `);
-      const row = scoreSet(bars, config, set);
+      const prefix =
+        `[${progressTag({
+          caseIndex: index + 1,
+          caseCount: plans.length,
+          setIndex: setIndex + 1,
+          setCount: plan.sets.length,
+          runIndex: doneSets + 1,
+          runCount: totalSets,
+        })}] ${set.name} ... `;
+      const row = scoreSet(bars, config, set, (progress) => {
+        progressReplace(`${prefix}${formatSetPhase(progress)}`);
+      });
+      const phaseOpen = progressOpen;
+      if (!phaseOpen) progressAppend(prefix);
       rows.push(row);
-      const elapsed = Math.round(performance.now() - started);
+      const elapsed = performance.now() - started;
+      doneSets += 1;
+      const eta = estimateEtaMs(performance.now() - runStarted, doneSets, totalSets);
+      const timing = [
+        formatDuration(elapsed),
+        formatProgressPercent(doneSets, totalSets),
+        ...(eta === null ? [] : [`ETA ~${formatDuration(eta)}`]),
+      ].join(" · ");
+      const detail = row.error !== undefined
+        ? `error: ${row.error} (${timing})`
+        : `${setSummary(row)} (${timing})`;
       if (row.error !== undefined) {
-        process.stderr.write(`error: ${row.error} (${elapsed}ms)\n`);
-      } else {
-        process.stderr.write(
-          `trades=${row.count} win=${formatPercent(row.winRate)} exp=${formatNumber(row.expectancy)} (${elapsed}ms)\n`,
-        );
+        caseErrors += 1;
+        errorCount += 1;
       }
+      progressAppend(`${phaseOpen ? " " : ""}${detail}`);
+      progressEnd();
     }
 
     if (consoleEnabled) printTable(rows);
@@ -1767,10 +1890,33 @@ async function main(): Promise<void> {
       },
       rows,
     });
+
+    if (plans.length > 1) {
+      progressLine(
+        `score: case ${index + 1}/${plans.length} done — ${plan.sets.length} set(s) in ` +
+          `${formatDuration(performance.now() - caseStarted)}, ${caseErrors} error(s)`,
+      );
+    }
   }
+
+  progressLine(
+    `score: done — ${plans.length} case(s), ${totalSets} set(s) in ` +
+      `${formatDuration(performance.now() - runStarted)}, ${errorCount} error(s)`,
+  );
 
   if (out !== undefined && format !== undefined) {
     const outputPath = path.resolve(out);
+    const resultRows = runs.reduce((total, run) => total + run.rows.length, 0);
+    const tradeRows = runs.reduce(
+      (total, run) =>
+        total + run.rows.reduce((sum, row) => sum + (row.trades?.length ?? 0), 0),
+      0,
+    );
+    progressLine(
+      `score: writing ${format} -> ${outputPath} (${resultRows} result row(s), ` +
+        `${tradeRows} trade row(s))`,
+    );
+    const writeStarted = performance.now();
     if (format === "json") {
       await writeJson(toReportJson(runs), outputPath, append);
       console.log(`\nWrote JSON -> ${outputPath}${append ? " (append)" : ""}`);
@@ -1782,19 +1928,14 @@ async function main(): Promise<void> {
       if (interpreter === undefined || interpreter === null) {
         throw new Error("xlsx export needs a Python interpreter with openpyxl");
       }
-      process.stderr.write(`score: xlsx via ${interpreter.label} -> ${interpreter.command}\n`);
+      progressLine(`score: xlsx via ${interpreter.label} -> ${interpreter.command}`);
       await writeXlsx(toXlsxPayload(runs, append), outputPath, interpreter);
-      const resultRows = runs.reduce((total, run) => total + run.rows.length, 0);
-      const tradeRows = runs.reduce(
-        (total, run) =>
-          total + run.rows.reduce((sum, row) => sum + (row.trades?.length ?? 0), 0),
-        0,
-      );
       console.log(
         `\nWrote XLSX -> ${outputPath}${append ? " (append)" : ""} ` +
           `(${runs.length} run(s), ${resultRows} result row(s), ${tradeRows} trade row(s))`,
       );
     }
+    progressLine(`score: wrote ${format} in ${formatDuration(performance.now() - writeStarted)}`);
   }
 
   const allRows = runs.flatMap((run) => run.rows);
@@ -1804,10 +1945,16 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
+  progressClose();
   if (err instanceof PromptCancelledError) {
     console.error(err.message);
     return;
   }
-  console.error(err instanceof Error ? err.message : String(err));
+  const message = err instanceof Error ? err.message : String(err);
+  const elapsed =
+    runStartedAt === null
+      ? ""
+      : ` (after ${formatDuration(performance.now() - runStartedAt)})`;
+  console.error(`score: failed — ${message}${elapsed}`);
   process.exitCode = 1;
 });

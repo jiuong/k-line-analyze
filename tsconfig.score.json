@@ -11,6 +11,7 @@
     "src/**/*.ts",
     "scripts/score-assess.ts",
     "scripts/score-prompt.ts",
+    "scripts/score-progress.ts",
     "scripts/python-resolver.ts"
   ],
   "exclude": ["dist", "node_modules", ".score-dist"]

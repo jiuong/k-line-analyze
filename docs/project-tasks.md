@@ -295,8 +295,9 @@ No Linear parent — Linear MCP was unauthenticated. Each entry function is repl
 | score-history | Save score snapshots in the browser | done | Save button keeps up to 30 snapshots. The latest reloads at the top. Linear unavailable |
 | score-cancel | Cancel a running score job | done | DELETE stops the worker. Finished rows stay. Linear unavailable |
 | score-market-tape | One linear tape for cycle and reversal | done | `buildMarketTape` before settle. Prefix swings confirm `i - span`. Score manager reads tape cells. Linear unavailable |
+| score-set-progress | Show each score set's detect, filter, and settle step | done | Optional `onProgress` on `scoreEntrySetups`. CLI rewrites a TTY line and keeps one redirected line per step. Linear unavailable |
 
-Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges` → `score-quarter-minutes` → `score-history` → `score-cancel` → `score-market-tape`.
+Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges` → `score-quarter-minutes` → `score-history` → `score-cancel` → `score-market-tape` → `score-set-progress`.
 
 ## Parent: Judge 封装
 
