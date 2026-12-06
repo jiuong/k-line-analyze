@@ -11,11 +11,11 @@ Status: **implemented**. Task: [impl-measure-failed-breakout](../tasks/impl-meas
 ```ts
 function measureFailedBreakout(
   bars: Bar[],
-  options?: { tickSize?: number },
+  options?: { tickSize?: number; scaleOutAtR?: number; scaleOutFraction?: number },
 ): SetupReport;
 ```
 
-`options` 原样传给 `classifyFailedBreakout`。
+`tickSize` 传给 `classifyFailedBreakout`。`scaleOutAtR` 在有利波动达到该倍数风险时减仓一次，剩下的仓位仍用所选止盈。`scaleOutFraction` 是当时仓位的比例，省略为 `0.5`，必须在 `(0, 1]`。
 
 ## 规则
 

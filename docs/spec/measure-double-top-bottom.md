@@ -11,11 +11,11 @@ Status: **implemented**. Task: [impl-measure-double-top-bottom](../tasks/impl-me
 ```ts
 function measureDoubleTopBottom(
   bars: Bar[],
-  options?: { swingSpan?: number; tickSize?: number; priceTolerance?: number },
+  options?: { swingSpan?: number; tickSize?: number; priceTolerance?: number; breakevenAtR?: number },
 ): SetupReport;
 ```
 
-`options` 原样传给 `classifyDoubleTopBottom`。
+`swingSpan`、`tickSize`、`priceTolerance` 传给 `classifyDoubleTopBottom`。`breakevenAtR` 在有利波动达到该倍数风险之后，从下一根 K 起把止损改到入场价。省略则不改止损。
 
 ## 规则
 

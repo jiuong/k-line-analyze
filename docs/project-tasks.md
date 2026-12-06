@@ -296,8 +296,10 @@ No Linear parent — Linear MCP was unauthenticated. Each entry function is repl
 | score-cancel | Cancel a running score job | done | DELETE stops the worker. Finished rows stay. Linear unavailable |
 | score-market-tape | One linear tape for cycle and reversal | done | `buildMarketTape` before settle. Prefix swings confirm `i - span`. Score manager reads tape cells. Linear unavailable |
 | score-set-progress | Show each score set's detect, filter, and settle step | done | Optional `onProgress` on `scoreEntrySetups`. CLI rewrites a TTY line and keeps one redirected line per step. Linear unavailable |
+| score-batch-measures | Batch cases for the five non-second-entry measure functions | done | `scripts/batch_score_measures.json`. XAUUSD M5 and H1, same window as the Second entry batch. Failed breakout is TP1 only. Each case sets `trades: true`. Failed breakout scales out half at 1R, wedge requires planned R of at least 1, double top/bottom moves the stop to entry after 0.5R. Linear unavailable |
+| score-batch-parallel | Run batch judge sets across CPU cores | done | `scripts/score-pool.ts`. `--jobs` defaults to the CPU count. `--jobs 1` stays sequential. One load per symbol/timeframe/window. Result order follows the JSON. The score page stays single-worker. Linear unavailable |
 
-Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges` → `score-quarter-minutes` → `score-history` → `score-cancel` → `score-market-tape` → `score-set-progress`.
+Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges` → `score-quarter-minutes` → `score-history` → `score-cancel` → `score-market-tape` → `score-set-progress` → `score-batch-measures` → `score-batch-parallel`.
 
 ## Parent: Judge 封装
 

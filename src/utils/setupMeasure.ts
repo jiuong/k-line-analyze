@@ -516,6 +516,7 @@ function scanManaged(
       context: prices.context,
     }) ?? [];
     pending = applyAdvice(book, bar, time, actions);
+    fillWorking(book, bar, time);
     if (book.size <= FLAT_SIZE) {
       return managedScan(managedOutcome(direction, book), maxFavorable, time, book);
     }

@@ -11,11 +11,11 @@ Status: **implemented**. Task: [impl-measure-wedge](../tasks/impl-measure-wedge.
 ```ts
 function measureWedge(
   bars: Bar[],
-  options?: { swingSpan?: number; tickSize?: number; priceTolerance?: number },
+  options?: { swingSpan?: number; tickSize?: number; priceTolerance?: number; minRewardRisk?: number },
 ): SetupReport;
 ```
 
-`options` 原样传给 `classifyWedge`。
+`swingSpan`、`tickSize`、`priceTolerance` 传给 `classifyWedge`。`minRewardRisk` 不传给分类：计划盈利 / 风险低于它的楔形不入场。省略则不过滤。
 
 ## 规则
 

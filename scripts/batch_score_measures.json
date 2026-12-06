@@ -1,0 +1,102 @@
+[
+  {
+    "label": "M5 failed breakout TP1",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureFailedBreakout",
+    "target": "TP1",
+    "scaleOutAtR": 1,
+    "scaleOutFraction": 0.5,
+    "trades": true
+  },
+  {
+    "label": "M5 breakout pullback",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureBreakoutPullback",
+    "trades": true
+  },
+  {
+    "label": "M5 wedge",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureWedge",
+    "minRewardRisk": 1,
+    "trades": true
+  },
+  {
+    "label": "M5 major trend reversal",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureMajorTrendReversal",
+    "trades": true
+  },
+  {
+    "label": "M5 double top/bottom",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureDoubleTopBottom",
+    "breakevenAtR": 0.5,
+    "trades": true
+  },
+  {
+    "label": "H1 failed breakout TP1",
+    "symbol": "XAUUSD",
+    "timeframe": "H1",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureFailedBreakout",
+    "target": "TP1",
+    "scaleOutAtR": 1,
+    "scaleOutFraction": 0.5,
+    "trades": true
+  },
+  {
+    "label": "H1 breakout pullback",
+    "symbol": "XAUUSD",
+    "timeframe": "H1",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureBreakoutPullback",
+    "trades": true
+  },
+  {
+    "label": "H1 wedge",
+    "symbol": "XAUUSD",
+    "timeframe": "H1",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureWedge",
+    "minRewardRisk": 1,
+    "trades": true
+  },
+  {
+    "label": "H1 major trend reversal",
+    "symbol": "XAUUSD",
+    "timeframe": "H1",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureMajorTrendReversal",
+    "trades": true
+  },
+  {
+    "label": "H1 double top/bottom",
+    "symbol": "XAUUSD",
+    "timeframe": "H1",
+    "from": "2026-11-07T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureDoubleTopBottom",
+    "breakevenAtR": 0.5,
+    "trades": true
+  }
+]

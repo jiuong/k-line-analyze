@@ -19,11 +19,7 @@ import {
   type ScoreFunctionId,
   type ScoreJudgeId,
 } from "../src/strategy/scoreCatalog.js";
-import {
-  scoreEntrySetups,
-  type PatternOverlap,
-  type ScoreSetProgress,
-} from "../src/strategy/scoreEntrySetups.js";
+import { type PatternOverlap } from "../src/strategy/scoreEntrySetups.js";
 import {
   TIME_FRAMES,
   isTimeFrame,
@@ -31,7 +27,6 @@ import {
   type Bar,
   type TimeFrame,
 } from "../src/types/bars.js";
-import type { SetupTrade } from "../src/utils/setupMeasure.js";
 import type { TakeProfitName } from "../src/utils/takeProfit.js";
 import { toTimeString, toUnixSeconds } from "../src/utils/time.js";
 import {
@@ -54,29 +49,22 @@ import {
   formatSetPhase,
   progressTag,
 } from "./score-progress.js";
+import {
+  hardwareParallelism,
+  resolveWorkerCount,
+  runSetPool,
+  scoreWindowKey,
+  ScoreWorkerPool,
+} from "./score-pool.js";
+import {
+  scoreSet,
+  toScoreSetConfig,
+  type ScoreJudgeSet,
+  type ScoreRow,
+} from "./score-set.js";
 
-type Row = {
-  name: string;
-  judges: ScoreJudgeId[];
-  count: number;
-  filled: number;
-  wins: number;
-  losses: number;
-  open: number;
-  unfilled: number;
-  skipped: number;
-  invalid: number;
-  winRate: number | null;
-  expectancy: number | null;
-  avgPayoffRatio: number | null;
-  error?: string;
-  trades?: SetupTrade[];
-};
-
-type JudgeSet = {
-  name: string;
-  ids: ScoreJudgeId[];
-};
+type Row = ScoreRow;
+type JudgeSet = ScoreJudgeSet;
 
 /** Everything that affects one scoring run; output settings live outside it. */
 type Config = {
@@ -96,6 +84,10 @@ type Config = {
   priceTolerance: number | undefined;
   entrySwingSpan: number | undefined;
   majorSwingSpan: number | undefined;
+  minRewardRisk: number | undefined;
+  scaleOutAtR: number | undefined;
+  scaleOutFraction: number | undefined;
+  breakevenAtR: number | undefined;
   baseUrl: string | undefined;
   includeTrades: boolean;
   maxCombos: number | undefined;
@@ -122,6 +114,10 @@ type CaseSpec = {
   priceTolerance?: number | string;
   entrySwingSpan?: number | string;
   majorSwingSpan?: number | string;
+  minRewardRisk?: number | string;
+  scaleOutAtR?: number | string;
+  scaleOutFraction?: number | string;
+  breakevenAtR?: number | string;
   overlap?: string | PatternOverlap;
   judges?: string | string[];
   judgeSets?: string[][];
@@ -299,6 +295,10 @@ const CASE_FIELDS = [
   "priceTolerance",
   "entrySwingSpan",
   "majorSwingSpan",
+  "minRewardRisk",
+  "scaleOutAtR",
+  "scaleOutFraction",
+  "breakevenAtR",
   "overlap",
   "judges",
   "judgeSets",
@@ -332,6 +332,8 @@ Batch (several conditions in one run, one unified output):
                       trades. Top-level --symbol/--from/... act as defaults for
                       cases that omit them.
   --case <json>       One case as inline JSON; repeatable. Runs after --batch.
+  --jobs              Parallel judge sets. Default: CPU count. 1 keeps the
+                      sequential run, including per-step progress.
 
 Common:
   --timeframe         MT5 timeframe, default M5
@@ -483,6 +485,25 @@ function parsePositiveNumber(raw: string | undefined, label: string): number | u
   const value = Number(raw);
   if (!Number.isFinite(value) || value <= 0) {
     throw new Error(`${label} must be a finite number > 0, got ${raw}`);
+  }
+  return value;
+}
+
+function parseNonNegative(raw: string | undefined, label: string): number | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(`${label} must be a finite number >= 0, got ${raw}`);
+  }
+  return value;
+}
+
+/** Open-size fraction in (0, 1]. */
+function parseFraction(raw: string | undefined, label: string): number | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0 || value > 1) {
+    throw new Error(`${label} must be a finite number in (0, 1], got ${raw}`);
   }
   return value;
 }
@@ -657,80 +678,6 @@ async function resolveJudgeSets(config: Config): Promise<JudgeSet[]> {
   return config.maxCombos === undefined ? unique : unique.slice(0, config.maxCombos);
 }
 
-function emptyRow(name: string, judges: ScoreJudgeId[], error: string): Row {
-  return {
-    name,
-    judges,
-    count: 0,
-    filled: 0,
-    wins: 0,
-    losses: 0,
-    open: 0,
-    unfilled: 0,
-    skipped: 0,
-    invalid: 0,
-    winRate: null,
-    expectancy: null,
-    avgPayoffRatio: null,
-    error,
-  };
-}
-
-function scoreSet(
-  bars: Bar[],
-  config: Config,
-  set: JudgeSet,
-  onProgress?: (progress: ScoreSetProgress) => void,
-): Row {
-  try {
-    const options = {
-      from: config.from,
-      ...(config.to !== undefined ? { to: config.to } : {}),
-      functionId: config.functionId,
-      ...(config.target !== undefined ? { target: config.target } : {}),
-      ...(config.functionId === "measureSecondEntry"
-        ? {
-            judges: set.ids,
-            ...(config.entryCount !== undefined ? { entryCount: config.entryCount } : {}),
-          }
-        : {}),
-      ...(config.swingSpan !== undefined ? { swingSpan: config.swingSpan } : {}),
-      ...(config.tickSize !== undefined ? { tickSize: config.tickSize } : {}),
-      ...(config.priceTolerance !== undefined
-        ? { priceTolerance: config.priceTolerance }
-        : {}),
-      ...(config.entrySwingSpan !== undefined
-        ? { entrySwingSpan: config.entrySwingSpan }
-        : {}),
-      ...(config.majorSwingSpan !== undefined
-        ? { majorSwingSpan: config.majorSwingSpan }
-        : {}),
-      overlap: config.overlap,
-      ...(onProgress !== undefined ? { onProgress } : {}),
-    };
-    const report = scoreEntrySetups(bars, options);
-    const stats = report.stats;
-    return {
-      name: set.name,
-      judges: set.ids,
-      count: stats.count,
-      filled: stats.filled,
-      wins: stats.wins,
-      losses: stats.losses,
-      open: stats.open,
-      unfilled: stats.unfilled,
-      skipped: report.skipped,
-      invalid: report.invalid.length,
-      winRate: stats.winRate,
-      expectancy: stats.expectancy,
-      avgPayoffRatio: stats.avgPayoffRatio,
-      ...(config.includeTrades ? { trades: report.trades } : {}),
-    };
-  } catch (err) {
-    return emptyRow(set.name, set.ids, err instanceof Error ? err.message : String(err));
-  }
-}
-
 function formatPercent(value: number | null): string {
   return value === null ? "—" : `${(value * 100).toFixed(1)}%`;
 }
@@ -768,12 +715,21 @@ function fnParamsText(config: {
   priceTolerance: number | undefined;
   entrySwingSpan: number | undefined;
   majorSwingSpan: number | undefined;
+  minRewardRisk: number | undefined;
+  scaleOutAtR: number | undefined;
+  scaleOutFraction: number | undefined;
+  breakevenAtR: number | undefined;
 }): string {
   const parts: string[] = [];
   if (config.tickSize !== undefined) parts.push(`tick=${config.tickSize}`);
   if (config.priceTolerance !== undefined) parts.push(`tol=${config.priceTolerance}`);
   if (config.entrySwingSpan !== undefined) parts.push(`entrySpan=${config.entrySwingSpan}`);
   if (config.majorSwingSpan !== undefined) parts.push(`majorSpan=${config.majorSwingSpan}`);
+  if (config.minRewardRisk !== undefined) parts.push(`minRR=${config.minRewardRisk}`);
+  if (config.scaleOutAtR !== undefined) {
+    parts.push(`scale=${config.scaleOutAtR}x${config.scaleOutFraction ?? 0.5}`);
+  }
+  if (config.breakevenAtR !== undefined) parts.push(`be=${config.breakevenAtR}`);
   return parts.length === 0 ? "—" : parts.join("; ");
 }
 
@@ -963,6 +919,10 @@ function configRecord(config: Config): Record<string, unknown> {
     priceTolerance: config.priceTolerance ?? null,
     entrySwingSpan: config.entrySwingSpan ?? null,
     majorSwingSpan: config.majorSwingSpan ?? null,
+    minRewardRisk: config.minRewardRisk ?? null,
+    scaleOutAtR: config.scaleOutAtR ?? null,
+    scaleOutFraction: config.scaleOutFraction ?? null,
+    breakevenAtR: config.breakevenAtR ?? null,
     overlap: config.overlap,
     warmupBars: SCORE_WARMUP_BARS,
   };
@@ -1307,6 +1267,10 @@ function parseMeasureKnobs(
   priceTolerance: number | undefined;
   entrySwingSpan: number | undefined;
   majorSwingSpan: number | undefined;
+  minRewardRisk: number | undefined;
+  scaleOutAtR: number | undefined;
+  scaleOutFraction: number | undefined;
+  breakevenAtR: number | undefined;
 } {
   const tickSize = parsePositiveNumber(
     rawOption(spec?.tickSize, defaults.tickSize),
@@ -1333,7 +1297,47 @@ function parseMeasureKnobs(
   ) {
     throw caseError("--entry-swing-span/--major-swing-span only apply to measureSecondEntry");
   }
-  return { tickSize, priceTolerance, entrySwingSpan, majorSwingSpan };
+  const minRewardRisk = parseNonNegative(
+    rawOption(spec?.minRewardRisk, undefined),
+    "minRewardRisk",
+  );
+  const scaleOutAtR = parsePositiveNumber(
+    rawOption(spec?.scaleOutAtR, undefined),
+    "scaleOutAtR",
+  );
+  const scaleOutFraction = parseFraction(
+    rawOption(spec?.scaleOutFraction, undefined),
+    "scaleOutFraction",
+  );
+  const breakevenAtR = parsePositiveNumber(
+    rawOption(spec?.breakevenAtR, undefined),
+    "breakevenAtR",
+  );
+  if (minRewardRisk !== undefined && functionId !== "measureWedge") {
+    throw caseError("minRewardRisk only applies to measureWedge");
+  }
+  if (
+    (scaleOutAtR !== undefined || scaleOutFraction !== undefined) &&
+    functionId !== "measureFailedBreakout"
+  ) {
+    throw caseError("scaleOutAtR/scaleOutFraction only apply to measureFailedBreakout");
+  }
+  if (scaleOutFraction !== undefined && scaleOutAtR === undefined) {
+    throw caseError("scaleOutFraction requires scaleOutAtR");
+  }
+  if (breakevenAtR !== undefined && functionId !== "measureDoubleTopBottom") {
+    throw caseError("breakevenAtR only applies to measureDoubleTopBottom");
+  }
+  return {
+    tickSize,
+    priceTolerance,
+    entrySwingSpan,
+    majorSwingSpan,
+    minRewardRisk,
+    scaleOutAtR,
+    scaleOutFraction,
+    breakevenAtR,
+  };
 }
 
 function buildConfig(spec: CaseSpec, defaults: CliDefaults): Config {
@@ -1397,6 +1401,10 @@ function buildConfig(spec: CaseSpec, defaults: CliDefaults): Config {
     priceTolerance: knobs.priceTolerance,
     entrySwingSpan: knobs.entrySwingSpan,
     majorSwingSpan: knobs.majorSwingSpan,
+    minRewardRisk: knobs.minRewardRisk,
+    scaleOutAtR: knobs.scaleOutAtR,
+    scaleOutFraction: knobs.scaleOutFraction,
+    breakevenAtR: knobs.breakevenAtR,
     baseUrl: defaults.baseUrl,
     includeTrades,
     maxCombos: defaults.maxCombos,
@@ -1428,6 +1436,10 @@ function assertCase(value: unknown, label: string): CaseSpec {
     "priceTolerance",
     "entrySwingSpan",
     "majorSwingSpan",
+    "minRewardRisk",
+    "scaleOutAtR",
+    "scaleOutFraction",
+    "breakevenAtR",
   ] as const) {
     const item = value[key];
     if (item === undefined) continue;
@@ -1605,6 +1617,188 @@ function noBarsError(config: Config): Error {
   );
 }
 
+function parseJobs(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return hardwareParallelism();
+  if (!/^\d+$/.test(raw.trim())) {
+    throw new Error("--jobs must be an integer >= 1");
+  }
+  const value = Number(raw.trim());
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error("--jobs must be an integer >= 1");
+  }
+  return value;
+}
+
+type LoadedWindow = { bars: Bar[]; source: string; degraded: boolean };
+
+type SetJob = {
+  jobId: number;
+  cacheKey: string;
+  caseIndex: number;
+  setIndex: number;
+  config: Config;
+  set: JudgeSet;
+};
+
+/**
+ * Score every judge set on a worker pool. Rows stay in case/set order.
+ * Console tables print in case order once earlier cases are done.
+ */
+async function runParallelPlans(input: {
+  plans: RunPlan[];
+  stamp: string;
+  workerCount: number;
+  consoleEnabled: boolean;
+  runStarted: number;
+}): Promise<RunOutcome[]> {
+  const { plans, stamp, workerCount, consoleEnabled, runStarted } = input;
+  const totalSets = plans.reduce((sum, plan) => sum + plan.sets.length, 0);
+  const configByKey = new Map<string, Config>();
+  const jobs: SetJob[] = [];
+  for (let caseIndex = 0; caseIndex < plans.length; caseIndex += 1) {
+    const plan = plans[caseIndex]!;
+    const cacheKey = scoreWindowKey(plan.config);
+    if (!configByKey.has(cacheKey)) configByKey.set(cacheKey, plan.config);
+    for (let setIndex = 0; setIndex < plan.sets.length; setIndex += 1) {
+      jobs.push({
+        jobId: jobs.length,
+        cacheKey,
+        caseIndex,
+        setIndex,
+        config: plan.config,
+        set: plan.sets[setIndex]!,
+      });
+    }
+  }
+
+  const caseRows: Row[][] = plans.map((plan) => new Array<Row>(plan.sets.length));
+  const loadedByCase: Array<LoadedWindow | undefined> = plans.map(() => undefined);
+  const caseStarted: Array<number | undefined> = plans.map(() => undefined);
+  const caseRunAt: Array<string | undefined> = plans.map(() => undefined);
+  const filled = plans.map(() => 0);
+  let nextPrint = 0;
+  let doneSets = 0;
+
+  const flush = (): void => {
+    while (nextPrint < plans.length && filled[nextPrint] === plans[nextPrint]!.sets.length) {
+      const plan = plans[nextPrint]!;
+      const loaded = loadedByCase[nextPrint];
+      const rows = caseRows[nextPrint]!;
+      if (loaded === undefined) return;
+      caseRunAt[nextPrint] = new Date().toISOString();
+      if (consoleEnabled) {
+        printConfig(plan.config, loaded.bars);
+        printTable(rows);
+      }
+      if (plans.length > 1) {
+        const errors = rows.filter((row) => row.error !== undefined).length;
+        const started = caseStarted[nextPrint] ?? runStarted;
+        progressLine(
+          `score: case ${nextPrint + 1}/${plans.length} done — ${plan.sets.length} set(s) in ` +
+            `${formatDuration(performance.now() - started)}, ${errors} error(s)`,
+        );
+      }
+      nextPrint += 1;
+    }
+  };
+
+  const pool = new ScoreWorkerPool(workerCount);
+  try {
+    await runSetPool({
+      jobs,
+      concurrency: workerCount,
+      load: async (key) => {
+        const config = configByKey.get(key);
+        if (config === undefined) throw new Error(`missing score window ${key}`);
+        progressLine(`score: bars loading ${config.symbol} ${config.timeframe} ...`);
+        const loadStarted = performance.now();
+        const warmup = SCORE_WARMUP_BARS * timeframeSeconds(config.timeframe);
+        const result = await loadBarsWithMeta(
+          {
+            symbol: config.symbol,
+            timeframe: config.timeframe,
+            from: Math.max(0, config.from - warmup),
+            ...(config.to !== undefined ? { to: config.to } : {}),
+          },
+          config.baseUrl === undefined ? {} : { baseUrl: config.baseUrl },
+        );
+        if (result.data.length === 0) throw noBarsError(config);
+        const loaded: LoadedWindow = {
+          bars: result.data,
+          source: result.source,
+          degraded: result.meta.degraded === true,
+        };
+        progressLine(
+          `score: bars ${config.symbol} ${config.timeframe} ${formatCount(result.data.length)} (` +
+            `${loaded.source}${loaded.degraded ? ", degraded" : ""}, ` +
+            `${formatDuration(performance.now() - loadStarted)})`,
+        );
+        return loaded;
+      },
+      run: async (job, loaded) => {
+        if (caseStarted[job.caseIndex] === undefined) {
+          caseStarted[job.caseIndex] = performance.now();
+        }
+        const started = performance.now();
+        const row = await pool.run({
+          jobId: job.jobId,
+          cacheKey: job.cacheKey,
+          bars: loaded.bars,
+          config: toScoreSetConfig(job.config),
+          set: job.set,
+        });
+        caseRows[job.caseIndex]![job.setIndex] = row;
+        loadedByCase[job.caseIndex] = loaded;
+        filled[job.caseIndex] = (filled[job.caseIndex] ?? 0) + 1;
+        doneSets += 1;
+        const eta = estimateEtaMs(performance.now() - runStarted, doneSets, totalSets);
+        const timing = [
+          formatDuration(performance.now() - started),
+          formatProgressPercent(doneSets, totalSets),
+          ...(eta === null ? [] : [`ETA ~${formatDuration(eta)}`]),
+        ].join(" · ");
+        const detail =
+          row.error !== undefined
+            ? `error: ${row.error} (${timing})`
+            : `${setSummary(row)} (${timing})`;
+        progressLine(
+          `[${progressTag({
+            caseIndex: job.caseIndex + 1,
+            caseCount: plans.length,
+            setIndex: job.setIndex + 1,
+            setCount: plans[job.caseIndex]!.sets.length,
+            runIndex: doneSets,
+            runCount: totalSets,
+          })}] ${job.set.name}  ${detail}`,
+        );
+        flush();
+        return row;
+      },
+    });
+  } finally {
+    await pool.close();
+  }
+
+  return plans.map((plan, index) => {
+    const loaded = loadedByCase[index];
+    if (loaded === undefined) throw new Error(`missing bars for case ${index + 1}`);
+    const bars = loaded.bars;
+    return {
+      runId: `${stamp}-${String(index + 1).padStart(2, "0")}`,
+      runAt: caseRunAt[index] ?? new Date().toISOString(),
+      label: plan.label,
+      config: plan.config,
+      bars: {
+        count: bars.length,
+        first: bars.length > 0 ? toTimeString(bars[0]!.time) : null,
+        last: bars.length > 0 ? toTimeString(bars.at(-1)!.time) : null,
+        source: loaded.source,
+      },
+      rows: caseRows[index]!,
+    };
+  });
+}
+
 async function main(): Promise<void> {
   // Pull MT5_BASE_URL (and friends) from `.env`; a real env var still wins.
   loadProjectEnv();
@@ -1639,6 +1833,7 @@ async function main(): Promise<void> {
       "base-url": { type: "string" },
       python: { type: "string" },
       "max-combos": { type: "string" },
+      jobs: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1661,6 +1856,7 @@ async function main(): Promise<void> {
     !booleanValue(values, "no-console") &&
     !booleanValue(values, "quiet");
   const python = stringValue(values, "python");
+  const requestedJobs = parseJobs(stringValue(values, "jobs"));
 
   const defaults: CliDefaults = {
     symbol: stringValue(values, "symbol")?.trim(),
@@ -1783,16 +1979,29 @@ async function main(): Promise<void> {
   >();
 
   const totalSets = plans.reduce((sum, plan) => sum + plan.sets.length, 0);
+  const workerCount = resolveWorkerCount(requestedJobs, totalSets);
   const runStarted = performance.now();
   runStartedAt = runStarted;
   let doneSets = 0;
-  let errorCount = 0;
   progressLine(
     `score: start ${formatLocal(Math.floor(Date.now() / 1000))} — ` +
-      `${plans.length} case(s), ${totalSets} set(s)`,
+      `${plans.length} case(s), ${totalSets} set(s)` +
+      (workerCount > 1 ? `, jobs=${workerCount}` : ""),
   );
 
-  for (let index = 0; index < plans.length; index += 1) {
+  if (workerCount > 1) {
+    runs.push(
+      ...(await runParallelPlans({
+        plans,
+        stamp,
+        workerCount,
+        consoleEnabled,
+        runStarted,
+      })),
+    );
+  }
+
+  for (let index = 0; workerCount <= 1 && index < plans.length; index += 1) {
     const plan = plans[index]!;
     const config = plan.config;
     const caseStarted = performance.now();
@@ -1802,7 +2011,7 @@ async function main(): Promise<void> {
       `score: case ${index + 1}/${plans.length} — ${labelPrefix}${caseDetail(config)}`,
     );
 
-    const cacheKey = `${config.symbol}|${config.timeframe}|${config.from}|${config.to ?? "last"}`;
+    const cacheKey = scoreWindowKey(config);
     let loaded = barCache.get(cacheKey);
     const cached = loaded !== undefined;
     if (loaded === undefined) {
@@ -1867,10 +2076,7 @@ async function main(): Promise<void> {
       const detail = row.error !== undefined
         ? `error: ${row.error} (${timing})`
         : `${setSummary(row)} (${timing})`;
-      if (row.error !== undefined) {
-        caseErrors += 1;
-        errorCount += 1;
-      }
+      if (row.error !== undefined) caseErrors += 1;
       progressAppend(`${phaseOpen ? " " : ""}${detail}`);
       progressEnd();
     }
@@ -1899,6 +2105,10 @@ async function main(): Promise<void> {
     }
   }
 
+  const errorCount = runs.reduce(
+    (sum, run) => sum + run.rows.filter((row) => row.error !== undefined).length,
+    0,
+  );
   progressLine(
     `score: done — ${plans.length} case(s), ${totalSets} set(s) in ` +
       `${formatDuration(performance.now() - runStarted)}, ${errorCount} error(s)`,

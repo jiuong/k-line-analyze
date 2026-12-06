@@ -118,6 +118,12 @@ npm run score -- --batch cases.json --trades --out reports/batch.xlsx
 
 `judges` accepts a preset string, a comma list, `subsets`, or an array of specs (`["core", "none"]` = two judge sets); `judgeSets` takes raw id arrays (`[["judgeTrendBar"], ["judgeTrendBar","judgeDoji"]]`). `--case '<json>'` adds one inline case and is repeatable. Bars are loaded once per distinct `(symbol, timeframe, from, to)`, so cases that share a window do not re-read or re-fetch. Each run gets a `Run ID` (`R<local timestamp>-<ordinal>`) plus a `Case` label (auto-derived from symbol/range/function when omitted). A full example that exercises every field lives in [docs/score-cases.example.json](docs/score-cases.example.json).
 
+The other five measure functions (everything except Second entry) are in [scripts/batch_score_measures.json](scripts/batch_score_measures.json): XAUUSD M5 and H1, `2026-11-07T06:00` through `2026-11-28T05:00`, failed breakout at `TP1` with a half scale-out at 1R, wedge only when planned R is at least 1, double top/bottom moves its stop to entry after 0.5R, trade rows on, and no judge or overlap knobs. Output goes under `reports/`, which is gitignored:
+
+```bash
+npm run score -- --batch scripts/batch_score_measures.json --out reports/measures.xlsx
+```
+
 ### Function parameters (`measure*`)
 
 Each analysis function forwards its own knobs to the classifier:
@@ -125,9 +131,11 @@ Each analysis function forwards its own knobs to the classifier:
 | Function | Knobs |
 | --- | --- |
 | all | `--tick-size` (price rounding for stops/levels) |
-| `measureBreakoutPullback`, `measureWedge`, `measureMajorTrendReversal`, `measureDoubleTopBottom` | `--swing-span`, `--price-tolerance` |
+| `measureBreakoutPullback`, `measureMajorTrendReversal` | `--swing-span`, `--price-tolerance` |
 | `measureSecondEntry` | `--entry-count`, `--swing-span` / `--major-swing-span`, `--entry-swing-span`, `--tick-size` |
-| `measureFailedBreakout` | `--tick-size` |
+| `measureFailedBreakout` | `--tick-size`; batch `scaleOutAtR` / `scaleOutFraction` (scale out once, default half) |
+| `measureWedge` | `--swing-span`, `--price-tolerance`; batch `minRewardRisk` drops a setup below that planned R |
+| `measureDoubleTopBottom` | `--swing-span`, `--price-tolerance`; batch `breakevenAtR` moves the stop to entry |
 
 `--price-tolerance` defaults to `0.25 ×` the average bar range; a smaller value requires tighter level matches (fewer candidates), a larger one accepts looser matches. `--major-swing-span` overrides `--swing-span` for second entry, and `--entry-swing-span` widens the hinge legs inside pullbacks (default 1). Passing a knob the chosen function does not read is an error, so a typo cannot silently do nothing. The same names are accepted per case in a batch (`tickSize`, `priceTolerance`, `entrySwingSpan`, `majorSwingSpan`), and the values actually used are echoed in the `fn_params` column/field (`tick=0.01; tol=0.4`) plus the structured `config` of the JSON report.
 

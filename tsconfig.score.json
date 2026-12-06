@@ -10,8 +10,11 @@
   "include": [
     "src/**/*.ts",
     "scripts/score-assess.ts",
+    "scripts/score-pool.ts",
     "scripts/score-prompt.ts",
     "scripts/score-progress.ts",
+    "scripts/score-set.ts",
+    "scripts/score-worker.ts",
     "scripts/python-resolver.ts"
   ],
   "exclude": ["dist", "node_modules", ".score-dist"]

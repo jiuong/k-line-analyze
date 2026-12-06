@@ -9,6 +9,7 @@ import {
 } from "../utils/setupMeasure.js";
 import type { SetupDirection } from "../utils/setupPrices.js";
 import { attachTradeJudges, type TradeManageOptions } from "../strategy/tradeManage.js";
+import { planManager, type PlanManageOptions } from "../utils/planManage.js";
 import {
   classifyDoubleTopBottom,
   type ClassifyDoubleTopBottomOptions,
@@ -16,30 +17,40 @@ import {
 
 const FUNCTION_ID = "measureDoubleTopBottom";
 
+export type MeasureDoubleTopBottomOptions = ClassifyDoubleTopBottomOptions &
+  TradeManageOptions &
+  Pick<PlanManageOptions, "breakevenAtR">;
+
 /** Measure triggered double tops/bottoms with a 1x neckline measured move. */
 export function measureDoubleTopBottom(
   bars: Bar[],
-  options?: ClassifyDoubleTopBottomOptions & TradeManageOptions,
+  options?: MeasureDoubleTopBottomOptions,
 ): SetupReport {
   const classified = classifyDoubleTopBottom(bars, options);
   return measureReport(
     FUNCTION_ID,
     bars,
-    attachTradeJudges(doubleTopBottomCandidates(classified), options?.judges),
+    attachTradeJudges(doubleTopBottomCandidates(classified, options), options?.judges),
   );
 }
 
 /** Entry candidates. The win-rate price is the 1x neckline measured move. */
-export function doubleTopBottomCandidates(classified: AnalysisResult): SetupCandidate[] {
+export function doubleTopBottomCandidates(
+  classified: AnalysisResult,
+  plan?: Pick<PlanManageOptions, "breakevenAtR">,
+): SetupCandidate[] {
   const candidates: SetupCandidate[] = [];
   for (const item of classified.results) {
-    const candidate = toCandidate(item);
+    const candidate = toCandidate(item, plan);
     if (candidate) candidates.push(candidate);
   }
   return candidates;
 }
 
-function toCandidate(item: AnalyzeResult): SetupCandidate | undefined {
+function toCandidate(
+  item: AnalyzeResult,
+  plan?: Pick<PlanManageOptions, "breakevenAtR">,
+): SetupCandidate | undefined {
   if (item.name !== "double_top" && item.name !== "double_bottom") return undefined;
   const entry = levelByName(item.levels, "Entry");
   const stop = levelByName(item.levels, "Stop");
@@ -51,6 +62,7 @@ function toCandidate(item: AnalyzeResult): SetupCandidate | undefined {
   if (height === undefined) return undefined;
 
   const target = projectMeasuredMove(neck.price, height, direction);
+  const manager = planManager(plan);
   return {
     basis: item.name,
     direction,
@@ -61,6 +73,7 @@ function toCandidate(item: AnalyzeResult): SetupCandidate | undefined {
     target,
     entryTime: entry.time,
     range: tradeRangeFrom(item.range),
+    ...(manager !== undefined ? { manager } : {}),
   };
 }
 

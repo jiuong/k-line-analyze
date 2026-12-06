@@ -10,6 +10,7 @@ import {
 import type { SetupDirection } from "../utils/setupPrices.js";
 import type { TakeProfitName } from "../utils/takeProfit.js";
 import { attachTradeJudges, type TradeManageOptions } from "../strategy/tradeManage.js";
+import { planManager, type PlanManageOptions } from "../utils/planManage.js";
 import {
   classifyFailedBreakout,
   type ClassifyFailedBreakoutOptions,
@@ -19,16 +20,20 @@ const FUNCTION_ID = "measureFailedBreakout";
 
 const TP_NAMES = ["TP1", "TP2", "TP3"] as const;
 
+export type MeasureFailedBreakoutOptions = ClassifyFailedBreakoutOptions &
+  TradeManageOptions &
+  Pick<PlanManageOptions, "scaleOutAtR" | "scaleOutFraction">;
+
 /** Measure failed-breakout setups from `classifyFailedBreakout`. */
 export function measureFailedBreakout(
   bars: Bar[],
-  options?: ClassifyFailedBreakoutOptions & TradeManageOptions,
+  options?: MeasureFailedBreakoutOptions,
 ): SetupReport {
   const classified = classifyFailedBreakout(bars, options);
   return measureReport(
     FUNCTION_ID,
     bars,
-    attachTradeJudges(failedBreakoutCandidates(classified), options?.judges),
+    attachTradeJudges(failedBreakoutCandidates(classified, "TP1", options), options?.judges),
   );
 }
 
@@ -36,11 +41,12 @@ export function measureFailedBreakout(
 export function failedBreakoutCandidates(
   classified: AnalysisResult<{ directions?: readonly SetupDirection[] }>,
   targetName: TakeProfitName = "TP1",
+  plan?: Pick<PlanManageOptions, "scaleOutAtR" | "scaleOutFraction">,
 ): SetupCandidate[] {
   const directions = classified.evidence?.directions;
   const candidates: SetupCandidate[] = [];
   classified.results.forEach((item, index) => {
-    const candidate = toCandidate(item, directions?.[index], targetName);
+    const candidate = toCandidate(item, directions?.[index], targetName, plan);
     if (candidate) candidates.push(candidate);
   });
   return candidates;
@@ -50,6 +56,7 @@ function toCandidate(
   item: AnalyzeResult,
   direction: SetupDirection | undefined,
   targetName: TakeProfitName,
+  plan?: Pick<PlanManageOptions, "scaleOutAtR" | "scaleOutFraction">,
 ): SetupCandidate | undefined {
   if (item.name !== "failed_breakout" || direction === undefined) return undefined;
   const entry = levelByName(item.levels, "Entry");
@@ -64,6 +71,7 @@ function toCandidate(
     if (level) targets.push({ name, price: level.price });
   }
 
+  const manager = planManager(plan);
   return {
     basis: "failed_breakout",
     direction,
@@ -75,6 +83,7 @@ function toCandidate(
     entryTime: entry.time,
     range: tradeRangeFrom(item.range),
     targets,
+    ...(manager !== undefined ? { manager } : {}),
   };
 }
 

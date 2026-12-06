@@ -67,6 +67,14 @@ export type ScoreEntryOptions = {
   entrySwingSpan?: number;
   /** Second entry only: span for trend majors (overrides `swingSpan`). */
   majorSwingSpan?: number;
+  /** Wedge only. Drop a setup whose planned reward/risk is below this. */
+  minRewardRisk?: number;
+  /** Failed breakout only. Scale out once price travels this many R. */
+  scaleOutAtR?: number;
+  /** Failed breakout only. Fraction closed at `scaleOutAtR`. Default 0.5. */
+  scaleOutFraction?: number;
+  /** Double top/bottom only. Move the stop to entry after this many R. */
+  breakevenAtR?: number;
   /** Replaces the classifier. Tests use this to feed entries. */
   detect?: ScoreDetect;
   /** Omitted means no progress events. The page and the score API omit it. */
@@ -79,6 +87,10 @@ export type ScoreMeasureOptions = {
   priceTolerance?: number;
   entrySwingSpan?: number;
   majorSwingSpan?: number;
+  minRewardRisk?: number;
+  scaleOutAtR?: number;
+  scaleOutFraction?: number;
+  breakevenAtR?: number;
 };
 
 export type ScoreReport = {
@@ -155,13 +167,17 @@ export function detectScoreSetups(
           ...(measure.tickSize !== undefined ? { tickSize: measure.tickSize } : {}),
         }),
         chosen ?? "TP1",
+        planOptions(measure),
       );
     case "measureBreakoutPullback":
       return breakoutPullbackCandidates(
         classifyBreakoutPullback(bars, levelClassifyOptions(swingSpan, measure)),
       );
     case "measureWedge":
-      return wedgeCandidates(classifyWedge(bars, levelClassifyOptions(swingSpan, measure)));
+      return wedgeCandidates(
+        classifyWedge(bars, levelClassifyOptions(swingSpan, measure)),
+        planOptions(measure),
+      );
     case "measureMajorTrendReversal":
       return majorTrendReversalCandidates(
         classifyMajorTrendReversal(bars, levelClassifyOptions(swingSpan, measure)),
@@ -169,11 +185,23 @@ export function detectScoreSetups(
     case "measureDoubleTopBottom":
       return doubleTopBottomCandidates(
         classifyDoubleTopBottom(bars, levelClassifyOptions(swingSpan, measure)),
+        planOptions(measure),
       );
   }
 }
 
 /** `swingSpan` + the level-matching knobs shared by four classifiers. */
+function planOptions(measure: ScoreMeasureOptions): ScoreMeasureOptions {
+  return {
+    ...(measure.minRewardRisk !== undefined ? { minRewardRisk: measure.minRewardRisk } : {}),
+    ...(measure.scaleOutAtR !== undefined ? { scaleOutAtR: measure.scaleOutAtR } : {}),
+    ...(measure.scaleOutFraction !== undefined
+      ? { scaleOutFraction: measure.scaleOutFraction }
+      : {}),
+    ...(measure.breakevenAtR !== undefined ? { breakevenAtR: measure.breakevenAtR } : {}),
+  };
+}
+
 function levelClassifyOptions(
   swingSpan: number | undefined,
   measure: ScoreMeasureOptions,
@@ -236,6 +264,7 @@ export function scoreEntrySetups(
         ...(options.majorSwingSpan !== undefined
           ? { majorSwingSpan: options.majorSwingSpan }
           : {}),
+        ...planOptions(options),
       },
     ));
 

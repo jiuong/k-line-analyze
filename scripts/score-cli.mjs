@@ -48,8 +48,11 @@ function sourceStamp() {
     path.join(root, "tsconfig.json"),
     path.join(root, "tsconfig.score.json"),
     path.join(root, "scripts", "score-assess.ts"),
+    path.join(root, "scripts", "score-pool.ts"),
     path.join(root, "scripts", "score-prompt.ts"),
     path.join(root, "scripts", "score-progress.ts"),
+    path.join(root, "scripts", "score-set.ts"),
+    path.join(root, "scripts", "score-worker.ts"),
     path.join(root, "scripts", "python-resolver.ts"),
   ];
   let newest = newestSource(path.join(root, "src"));

@@ -1,6 +1,6 @@
 # scoreEntrySetups
 
-Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`, `ui-score-judges`, `score-progress`, `score-entry-count`, `score-pin-rows`, `score-remember-ranges`, `score-quarter-minutes`, `score-history`, `score-cancel`, `score-set-progress`.
+Status: **implemented**. Tasks: `spec-score-entry-setups`, `export-setup-candidates`, `impl-score-entry-setups`, `api-score-job`, `ui-score-page`, `ui-score-judges`, `score-progress`, `score-entry-count`, `score-pin-rows`, `score-remember-ranges`, `score-quarter-minutes`, `score-history`, `score-cancel`, `score-set-progress`, `score-batch-parallel`.
 
 考核每个入场测量函数自己的信号。函数之间各算各的。不拉行情，也不在评分页画 K 线。
 
@@ -35,6 +35,8 @@ function scoreEntrySetups(
 `judges` 只给 `measureSecondEntry`。省略时挂上现在的 9 个：趋势线突破、极端回踩、反转信号、高潮、Second entry、趋势 K、信号 K、内包 K、十字星。传入的 id 按这个目录顺序取子集。空数组挂空名单，成交后不再改止损或仓位。其它函数带 `judges` 时，任务体返回 HTTP 400。
 
 `entryCount` 也只给 `measureSecondEntry`。省略等于 2，也就是回调窗里的第 2 次顺势突破。传入的值必须是大于等于 1 的整数。其它函数带了这个字段时，任务体返回 HTTP 400。主趋势 span 仍是 2，细腿 span 仍是 1。复盘和 judge 不读这个字段。
+
+`minRewardRisk` 只给 `measureWedge`。计划盈利 / 风险低于它的候选不入场。`scaleOutAtR` 与 `scaleOutFraction` 只给 `measureFailedBreakout`：有利波动达到该 R 时按比例减仓，其余仓位仍看所选止盈；比例省略为 `0.5`。`breakevenAtR` 只给 `measureDoubleTopBottom`：达到该 R 后，下一根 K 起止损改到入场价。这三个字段页面任务体不读。
 
 `onProgress` 可选。不传时不调用，页面和 `POST /api/score` 都不传。窗口里没有 K 时也不调用。有窗口时，建市场带之前发一次 `{ phase: "detect" }`。窗口内每一笔候选开始过滤前发 `{ phase: "filter", index, total }`，`index` 从 1 计。收下的每一笔在结算前发 `{ phase: "settle", index, total }`。没有入场就不发 filter 和 settle。按笔上报，不按 K 线。
 
@@ -89,6 +91,10 @@ function scoreEntrySetups(
 每一行是品种 + 周期 + 时间段 + 分析函数，并带笔数、胜、负、持仓、未成交和三项比率。加载时在 `from` 之前多取 300 根作为结构（`SCORE_WARMUP_BARS`）。MT5 请求 5 秒无响应即中止；超时或连不上时，同品种同周期的缓存会拼到一起，拼完的两端能盖住这次加载窗口就截取后继续考核。
 
 结算前对截止 `to` 的窗口建一次市场带（`buildMarketTape`）。持仓管理里的 `cycleSnapshot` 与 `reversalSequence` 读带上对应前缀的格子，不再对每一根重扫整段。结构类 judge 仍各自分类。
+
+## 命令行批量
+
+`npm run score -- --batch <file>` 把 JSON 里的每个 judge set 当作一次独立计算。多于一个 set 时按 CPU 核数开 worker；`--jobs` 可以改这个上限，`--jobs 1` 仍在主线程里逐个算，并保留 detect / filter / settle 进度。同一个 `symbol|timeframe|from|to` 只拉一次 K 线。结果行、Run ID 和导出文件按 JSON 里的 case、set 顺序。某个 set 计算失败只记在该行；K 线为空或加载失败则整次退出。评分页仍是单个 worker，组合之间串行。
 
 页面是 [`web/score.html`](../../web/score.html)。复盘页不改画法，只加一个到评分页的链接。顶部是品种、周期和可增删的时间段。时间段写在浏览器本地，下次打开沿用上次的开始和结束。分钟只能选 00、15、30、45。颈部是三个重叠勾选、分析函数勾选，以及勾选后才展开的子项：有档位的函数各自选 `TP1` / `TP2` / `TP3`，Second entry 另有次数 1、2、3（默认 2）和上述 9 个 judge，默认全选。胜率、数学期望、盈亏比的列开关也在颈部。肩部是开始考核、进度条和状态栏。进行中显示 `考核 3/12`。当前这一格还没算完时停在 `考核 0/N · 计算中`，进度条保持活动状态；整格算完才增加已完成数并写出该行。请求失败或任务 `error` 时停止轮询并写出错误。剩下的高度是结果表，只滚动表体，列头固定并可排序；数值空值在两种方向里都排在末尾。笔数、胜、负、持仓、未成交始终显示。没有已决交易时三项比率是 `—`。每一行有「条件」，写出当时勾中的重叠、止盈档、Second entry 次数和 judge。没有错误的行可以「固定」：快照留在表顶，不参与排序，下一次考核仍在，用来对照不同勾选。同一轮同一格再点是取消，不复制第二份。刷新页面后固定行消失。肩部可以「保存」当前固定行和本轮结果，最多留下 30 条；刷新后最近一条回到表顶，其余列在表上方，可以载入或删除。进行中可以「取消」，服务端停掉该任务，已算完的行留下，状态是「已取消」。再点「开始考核」会先取消上一轮。
 

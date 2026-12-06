@@ -3,7 +3,7 @@
     "label": "M5 explicit judgeSets",
     "symbol": "XAUUSD",
     "timeframe": "M5",
-    "from": "2026-09-07T06:00",
+    "from": "2026-11-07T06:00",
     "to": "2026-11-28T05:00",
     "function": "measureSecondEntry",
     "target": "TP1",
