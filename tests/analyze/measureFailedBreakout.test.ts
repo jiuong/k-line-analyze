@@ -93,6 +93,14 @@ describe("measureFailedBreakout", () => {
     expect(report.stats.winRate).toBe(1);
   });
 
+  it("uses TP2 as the win target when targetName is TP2", () => {
+    const bars = failedBreak();
+    bars.push(bar(30, 10, 15.5, 4, 6));
+    const report = measureFailedBreakout(bars, { tickSize: 2, targetName: "TP2" });
+    expect(report.trades[0]?.target).toBe(0);
+    expect(report.trades[0]?.outcome).toBe("open");
+  });
+
   it("marks a loss when the fill bar also hits the stop", () => {
     const bars = failedBreak();
     bars.push(bar(30, 10, 17, 5, 16));

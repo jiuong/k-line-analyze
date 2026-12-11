@@ -16,6 +16,7 @@ import { SCORE_FUNCTIONS, SECOND_ENTRY_JUDGES, type ScoreJudgeId } from "../src/
 import type { Bar, TimeFrame } from "../src/types/bars.js";
 import { isTimeFrame } from "../src/types/bars.js";
 import { toTimeString } from "../src/utils/time.js";
+import { isTakeProfitName, type TakeProfitName } from "../src/utils/takeProfit.js";
 
 type CatalogOption = { code: string; label: string };
 
@@ -61,10 +62,17 @@ for (const item of SCORE_FUNCTIONS) {
   box.dataset.measure = item.id;
   label.append(box, document.createTextNode(item.label));
   checksEl.append(label);
-  if (item.id === "measureSecondEntry") {
-    box.addEventListener("change", syncJudges);
+  if (item.id === "measureSecondEntry" || item.targets.length > 0) {
+    box.addEventListener("change", syncParams);
   }
 }
+
+const failedTargetEl = document.createElement("div");
+failedTargetEl.id = "failed-target";
+failedTargetEl.hidden = true;
+judgesEl.before(failedTargetEl);
+appendTargetSelect(failedTargetEl, "measureFailedBreakout");
+appendTargetSelect(judgesEl, "measureSecondEntry");
 
 const countLabel = document.createElement("label");
 countLabel.textContent = "次数";
@@ -128,17 +136,68 @@ window.addEventListener("pagehide", () => {
 
 void loadCatalog();
 
-function syncJudges(): void {
-  const box = checksEl!.querySelector<HTMLInputElement>(
-    "input[data-measure='measureSecondEntry']",
+function syncParams(): void {
+  judgesEl!.hidden = !measureChecked("measureSecondEntry");
+  failedTargetEl.hidden = !measureChecked("measureFailedBreakout");
+}
+
+function measureChecked(id: string): boolean {
+  return checksEl!.querySelector<HTMLInputElement>(`input[data-measure='${id}']`)?.checked === true;
+}
+
+function appendTargetSelect(parent: HTMLElement, functionId: string): void {
+  const spec = SCORE_FUNCTIONS.find((item) => item.id === functionId);
+  if (!spec || spec.targets.length === 0) return;
+  const label = document.createElement("label");
+  label.textContent = "止盈";
+  const select = document.createElement("select");
+  select.dataset.role = "target";
+  select.dataset.functionId = functionId;
+  for (const target of spec.targets) {
+    const option = document.createElement("option");
+    option.value = target;
+    option.textContent = target;
+    select.append(option);
+  }
+  select.value = "TP1";
+  label.append(select);
+  parent.append(label);
+}
+
+function readTarget(functionId: "measureSecondEntry" | "measureFailedBreakout"): TakeProfitName | undefined {
+  const select = document.querySelector<HTMLSelectElement>(
+    `select[data-role="target"][data-function-id="${functionId}"]`,
   );
-  judgesEl!.hidden = !box?.checked;
+  const value = select?.value ?? "";
+  if (!isTakeProfitName(value)) return undefined;
+  return value;
 }
 
 function selectedMeasures(): string[] {
   return Array.from(checksEl!.querySelectorAll<HTMLInputElement>("input[data-measure]:checked")).map(
     (box) => box.dataset.measure ?? "",
   ).filter((id) => id !== "");
+}
+
+function reviewOptions(measureIds: readonly string[]) {
+  const targets: {
+    measureSecondEntry?: TakeProfitName;
+    measureFailedBreakout?: TakeProfitName;
+  } = {};
+  if (measureIds.includes("measureSecondEntry")) {
+    const target = readTarget("measureSecondEntry");
+    if (target !== undefined) targets.measureSecondEntry = target;
+  }
+  if (measureIds.includes("measureFailedBreakout")) {
+    const target = readTarget("measureFailedBreakout");
+    if (target !== undefined) targets.measureFailedBreakout = target;
+  }
+  return {
+    ...(measureIds.includes("measureSecondEntry")
+      ? { entryCount: readEntryCount(), judges: selectedJudges() }
+      : {}),
+    ...(Object.keys(targets).length > 0 ? { targets } : {}),
+  };
 }
 
 function readEntryCount(): number {
@@ -254,13 +313,7 @@ async function tick(symbol: string, timeframe: TimeFrame, sessionId: number): Pr
     if (!running || sessionId !== session || !journal) return;
     const reports = measureIds.length === 0 || closed.length === 0
       ? []
-      : runReview(
-          closed,
-          { measureIds },
-          measureIds.includes("measureSecondEntry")
-            ? { entryCount: readEntryCount(), judges: selectedJudges() }
-            : undefined,
-        ).reports;
+      : runReview(closed, { measureIds }, reviewOptions(measureIds)).reports;
     const windowStart = closed[0] ? toTimeString(closed[0].time) : undefined;
     journal = mergeMonitorJournal(journal, reports, {
       enabledIds: measureIds,

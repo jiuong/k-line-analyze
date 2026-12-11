@@ -19,8 +19,9 @@ import { measureFailedBreakout } from "../analyze/measureFailedBreakout.js";
 import { measureMajorTrendReversal } from "../analyze/measureMajorTrendReversal.js";
 import { measureSecondEntry } from "../analyze/measureSecondEntry.js";
 import { measureWedge } from "../analyze/measureWedge.js";
-import type { ScoreJudgeId } from "../strategy/scoreCatalog.js";
+import { assertScoreTarget, type ScoreJudgeId } from "../strategy/scoreCatalog.js";
 import { resolveSecondEntryJudges } from "../strategy/secondEntryJudges.js";
+import type { TakeProfitName } from "../utils/takeProfit.js";
 import type { AnalysisResult, AnalyzeResult } from "../types/analysis.js";
 import type { Bar } from "../types/bars.js";
 import type { SetupReport } from "../utils/setupMeasure.js";
@@ -391,6 +392,11 @@ export type ReviewRunOptions = {
    * Omit to keep that function's default judges. `[]` attaches none.
    */
   judges?: readonly ScoreJudgeId[];
+  /**
+   * Win-rate target for Second entry and Failed breakout.
+   * Omit a function to keep its `TP1`. Other measures have one target.
+   */
+  targets?: Partial<Record<"measureSecondEntry" | "measureFailedBreakout", TakeProfitName>>;
 };
 
 /**
@@ -454,12 +460,24 @@ export function runReview(
       const judges = options?.judges === undefined
         ? undefined
         : resolveSecondEntryJudges(options.judges);
+      const targetName = readTarget(options, "measureSecondEntry");
       reports.push(
         measureSecondEntry(windowBars, {
           ...secondEntryOptions,
           classified: secondEntryResult,
           ...(judges !== undefined ? { judges } : {}),
+          ...(targetName !== undefined ? { targetName } : {}),
         }),
+      );
+      continue;
+    }
+    if (id === "measureFailedBreakout") {
+      const targetName = readTarget(options, "measureFailedBreakout");
+      reports.push(
+        measureFailedBreakout(
+          windowBars,
+          targetName === undefined ? undefined : { targetName },
+        ),
       );
       continue;
     }
@@ -468,4 +486,13 @@ export function runReview(
   }
 
   return { analysis, reports };
+}
+
+function readTarget(
+  options: ReviewRunOptions | undefined,
+  id: "measureSecondEntry" | "measureFailedBreakout",
+): TakeProfitName | undefined {
+  const chosen = options?.targets?.[id];
+  if (chosen === undefined) return undefined;
+  return assertScoreTarget(id, chosen);
 }

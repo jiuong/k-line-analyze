@@ -226,6 +226,20 @@ describe("runReview", () => {
     expect(swingAt(1)).toEqual(swingAt());
   });
 
+  it("forwards a take-profit only to the function that has one", () => {
+    const abc = abcBull();
+    const viaReview = runReview(
+      abc,
+      { measureIds: ["measureSecondEntry"] },
+      { targets: { measureSecondEntry: "TP2" } },
+    );
+    const direct = measureSecondEntry(abc, { targetName: "TP2" });
+    expect(viaReview.reports[0]?.trades).toEqual(direct.trades);
+
+    const omitted = runReview(abc, { measureIds: ["measureSecondEntry"] });
+    expect(omitted.reports[0]?.trades[0]?.target).toBe(102);
+  });
+
   it("forwards an empty judge list only to second entry", () => {
     const abc = abcBull();
     const viaReview = runReview(

@@ -346,19 +346,22 @@ body.monitor main {
 }
 
 #monitor-checks,
-#judges {
+#judges,
+#failed-target {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 12px;
   flex-basis: 100%;
 }
 
-#judges[hidden] {
+#judges[hidden],
+#failed-target[hidden] {
   display: none;
 }
 
 #monitor-checks label,
-#judges label {
+#judges label,
+#failed-target label {
   flex-direction: row;
   align-items: center;
   gap: 6px;

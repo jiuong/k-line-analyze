@@ -22,7 +22,10 @@ const TP_NAMES = ["TP1", "TP2", "TP3"] as const;
 
 export type MeasureFailedBreakoutOptions = ClassifyFailedBreakoutOptions &
   TradeManageOptions &
-  Pick<PlanManageOptions, "scaleOutAtR" | "scaleOutFraction">;
+  Pick<PlanManageOptions, "scaleOutAtR" | "scaleOutFraction"> & {
+    /** Win-rate price. Omit to use `TP1`. */
+    targetName?: TakeProfitName;
+  };
 
 /** Measure failed-breakout setups from `classifyFailedBreakout`. */
 export function measureFailedBreakout(
@@ -33,7 +36,10 @@ export function measureFailedBreakout(
   return measureReport(
     FUNCTION_ID,
     bars,
-    attachTradeJudges(failedBreakoutCandidates(classified, "TP1", options), options?.judges),
+    attachTradeJudges(
+      failedBreakoutCandidates(classified, options?.targetName ?? "TP1", options),
+      options?.judges,
+    ),
   );
 }
 

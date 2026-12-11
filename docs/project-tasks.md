@@ -347,6 +347,7 @@ No Linear parent — Linear MCP was unauthenticated. The monitor page polls whil
 | monitor-journal | Merge a scan into the journal and tombstone deletes | done | In-window enabled rows follow the scan. Older rows stay. Unchecked functions are not rewritten |
 | api-monitor-journal | Persist one JSON file per symbol and timeframe | done | `GET/PUT /api/monitor/journal`. `testdata/monitor/` is gitignored |
 | ui-live-monitor | Monitor page: poll, optional Second entry judges, table delete | done | `web/monitor.html`. Forming bar is drawn and not scanned |
+| monitor-target | Take-profit select matches the score page | done | Second entry and Failed breakout: `TP1` / `TP2` / `TP3`, default `TP1`. Linear unavailable |
 
 Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
 
