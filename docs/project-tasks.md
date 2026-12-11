@@ -348,6 +348,8 @@ No Linear parent — Linear MCP was unauthenticated. The monitor page polls whil
 | api-monitor-journal | Persist one JSON file per symbol and timeframe | done | `GET/PUT /api/monitor/journal`. `testdata/monitor/` is gitignored |
 | ui-live-monitor | Monitor page: poll, optional Second entry judges, table delete | done | `web/monitor.html`. Forming bar is drawn and not scanned |
 | monitor-target | Take-profit select matches the score page | done | Second entry and Failed breakout: `TP1` / `TP2` / `TP3`, default `TP1`. Linear unavailable |
+| monitor-session-bars | Keep session bars and scan only when closed inputs change | done | [JIU-333](https://linear.app/jiuong/issue/JIU-333). Append-only buffer, worker `runReview`, journal backfill. Close-priced judges stay on that scan |
+| mt5-server-clock | Store MT5 bar times as real UTC | done | [JIU-334](https://linear.app/jiuong/issue/JIU-334) tracks it here; code is in `D:/code/services/mt5`. Tip uses `copy_rates_from_pos`. Offset is the nearest whole hour of tick time minus `time.time()`. Chart labels stay Beijing time |
 
 Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
 

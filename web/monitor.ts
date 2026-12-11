@@ -10,10 +10,18 @@ import {
   monitorSummary,
   type MonitorJournalFile,
 } from "../src/page/monitorJournal.js";
-import { runReview } from "../src/page/reviewModel.js";
+import type { ReviewRunOptions } from "../src/page/reviewModel.js";
+import {
+  closedScanChanged,
+  closedScanKey,
+  earliestMarkUnix,
+  mergeSessionBars,
+  type ClosedScanKey,
+} from "../src/page/sessionBars.js";
 import { yieldForPaint } from "../src/page/yieldForPaint.js";
 import { SCORE_FUNCTIONS, SECOND_ENTRY_JUDGES, type ScoreJudgeId } from "../src/strategy/scoreCatalog.js";
 import type { Bar, TimeFrame } from "../src/types/bars.js";
+import type { SetupReport } from "../src/utils/setupMeasure.js";
 import { isTimeFrame } from "../src/types/bars.js";
 import { toTimeString } from "../src/utils/time.js";
 import { isTakeProfitName, type TakeProfitName } from "../src/utils/takeProfit.js";
@@ -105,9 +113,14 @@ let running = false;
 let fitted = false;
 let timer = 0;
 let journal: MonitorJournalFile | null = null;
+let sessionBars: Bar[] = [];
+let scanKey: ClosedScanKey | undefined;
+let savedJournal = "";
 let lastClosedTime: string | undefined;
 let tail: Promise<void> = Promise.resolve();
 let session = 0;
+let scanWorker: Worker | null = null;
+let scanSeq = 0;
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -128,6 +141,8 @@ timeframeSelect.addEventListener("change", () => {
 
 window.addEventListener("pagehide", () => {
   stop();
+  scanWorker?.terminate();
+  scanWorker = null;
   if (mounted && host) {
     host.unmount();
     mounted = false;
@@ -271,6 +286,9 @@ async function start(): Promise<void> {
   const sessionId = session;
   running = true;
   fitted = false;
+  sessionBars = [];
+  scanKey = undefined;
+  savedJournal = "";
   startButton!.hidden = true;
   stopButton!.hidden = false;
   statusEl!.textContent = "读取交易记录…";
@@ -306,33 +324,113 @@ async function tick(symbol: string, timeframe: TimeFrame, sessionId: number): Pr
     const payload = await fetchBars(symbol, timeframe);
     if (!running || sessionId !== session) return;
     if (!payload) return;
-    const closed = closedBars(payload.data, timeframe, Math.floor(Date.now() / 1000));
+    let incoming = payload.data;
+    if (sessionBars.length === 0 && journal && journal.trades.length > 0) {
+      const earliest = earliestMarkUnix(journal.trades);
+      const first = incoming[0]?.time;
+      if (earliest !== undefined && first !== undefined && earliest < first) {
+        const older = await fetchBarsFrom(symbol, timeframe, earliest);
+        if (older) incoming = mergeSessionBars(older, incoming);
+      }
+    }
+    if (!running || sessionId !== session) return;
+    sessionBars = mergeSessionBars(sessionBars, incoming);
+    const closed = closedBars(sessionBars, timeframe, Math.floor(Date.now() / 1000));
     const measureIds = selectedMeasures();
+    const options = reviewOptions(measureIds);
+    const nextKey = closedScanKey(closed, scanOptionsKey(measureIds, options));
+    const scan = closedScanChanged(scanKey, nextKey);
+    if (!scan || !journal) {
+      await paint(sessionBars, closed, false);
+      writeStatus(payload, sessionBars.length);
+      return;
+    }
     statusEl!.textContent = "计算中";
     await yieldForPaint();
     if (!running || sessionId !== session || !journal) return;
-    const reports = measureIds.length === 0 || closed.length === 0
-      ? []
-      : runReview(closed, { measureIds }, reviewOptions(measureIds)).reports;
+    const reports = await scanReports(closed, measureIds, options);
+    if (!running || sessionId !== session || !journal) return;
     const windowStart = closed[0] ? toTimeString(closed[0].time) : undefined;
     journal = mergeMonitorJournal(journal, reports, {
       enabledIds: measureIds,
       ...(windowStart !== undefined ? { windowStart } : {}),
     });
+    const body = journalKey(journal);
+    const changed = body !== savedJournal;
     if (!running || sessionId !== session) return;
-    await paint(payload, closed);
-    journal = await saveJournal(journal);
-    if (!running || sessionId !== session) return;
-    const degraded = payload.meta?.degraded ? " (degraded)" : "";
-    const note = payload.meta?.mt5_error ? ` ${payload.meta.mt5_error}` : "";
-    statusEl!.textContent = `${payload.source ?? "mt5"}${degraded} · ${payload.data.length} 根${note}`;
+    await paint(sessionBars, closed, true);
+    if (changed) {
+      journal = await saveJournal(journal);
+      savedJournal = journalKey(journal);
+    }
+    scanKey = nextKey;
+    writeStatus(payload, sessionBars.length);
   } catch (err) {
     if (!running || sessionId !== session) return;
     statusEl!.textContent = err instanceof Error ? err.message : String(err);
   }
 }
 
-async function paint(payload: BarsPayload, closed: readonly Bar[]): Promise<void> {
+function scanOptionsKey(measureIds: readonly string[], options: ReviewRunOptions): string {
+  return JSON.stringify({ measureIds, options });
+}
+
+function journalKey(book: MonitorJournalFile): string {
+  const rows = book.trades.map((row) => [
+    row.key,
+    row.trade.outcome,
+    row.trade.activeStop,
+    row.trade.activeTarget,
+    row.trade.exit?.time ?? "",
+    row.trade.exit?.price ?? "",
+    row.trade.remainingSize,
+  ]);
+  return JSON.stringify({ rows, deleted: book.deleted });
+}
+
+function writeStatus(payload: BarsPayload, count: number): void {
+  const degraded = payload.meta?.degraded ? " (degraded)" : "";
+  const note = payload.meta?.mt5_error ? ` ${payload.meta.mt5_error}` : "";
+  statusEl!.textContent = `${payload.source ?? "mt5"}${degraded} · ${count} 根${note}`;
+}
+
+function reviewWorker(): Worker {
+  if (!scanWorker) {
+    scanWorker = new Worker(new URL("./monitorScan.worker.ts", import.meta.url), { type: "module" });
+  }
+  return scanWorker;
+}
+
+function scanReports(
+  bars: readonly Bar[],
+  measureIds: readonly string[],
+  options: ReviewRunOptions,
+): Promise<SetupReport[]> {
+  if (measureIds.length === 0 || bars.length === 0) return Promise.resolve([]);
+  const id = ++scanSeq;
+  const worker = reviewWorker();
+  return new Promise((resolve, reject) => {
+    const onMessage = (event: MessageEvent<{ id: number; reports?: SetupReport[]; error?: string }>) => {
+      if (event.data.id !== id) return;
+      cleanup();
+      if (event.data.error) reject(new Error(event.data.error));
+      else resolve(event.data.reports ?? []);
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error("scan failed"));
+    };
+    const cleanup = () => {
+      worker.removeEventListener("message", onMessage);
+      worker.removeEventListener("error", onError);
+    };
+    worker.addEventListener("message", onMessage);
+    worker.addEventListener("error", onError);
+    worker.postMessage({ id, bars, measureIds, options });
+  });
+}
+
+async function paint(bars: readonly Bar[], closed: readonly Bar[], scanned: boolean): Promise<void> {
   const chart = await hostReady;
   host = chart;
   if (!mounted) {
@@ -341,9 +439,10 @@ async function paint(payload: BarsPayload, closed: readonly Bar[]): Promise<void
   }
   const timeframe = timeframeSelect!.value;
   if (!isTimeFrame(timeframe)) return;
-  chart.setBars(payload.data, timeframe, { fit: !fitted });
+  chart.setBars(bars, timeframe, { fit: !fitted });
   fitted = true;
   lastClosedTime = closed.length > 0 ? toTimeString(closed[closed.length - 1]!.time) : undefined;
+  if (!scanned) return;
   chart.setReports(journal ? journalToReports(journal, lastClosedTime) : []);
   renderTable();
 }
@@ -438,6 +537,7 @@ async function removeTrade(key: string): Promise<void> {
   if (host) host.setReports(journalToReports(journal, lastClosedTime));
   try {
     journal = await saveJournal(journal);
+    savedJournal = journalKey(journal);
   } catch (err) {
     journal = previous;
     renderTable();
@@ -460,6 +560,23 @@ async function fetchBars(symbol: string, timeframe: TimeFrame): Promise<BarsPayl
     return null;
   }
   return body;
+}
+
+async function fetchBarsFrom(
+  symbol: string,
+  timeframe: TimeFrame,
+  fromUnix: number,
+): Promise<Bar[] | null> {
+  const params = new URLSearchParams({
+    symbol,
+    timeframe,
+    from: String(fromUnix),
+    to: String(Math.floor(Date.now() / 1000)),
+  });
+  const response = await fetch(`/api/bars?${params.toString()}`);
+  const body = (await response.json()) as BarsPayload;
+  if (!response.ok || !Array.isArray(body.data)) return null;
+  return body.data;
 }
 
 async function fetchJournal(symbol: string, timeframe: TimeFrame): Promise<MonitorJournalFile> {

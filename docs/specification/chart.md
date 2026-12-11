@@ -204,7 +204,7 @@ Summary text and result names stay on the review-page sidebar. The Second entry 
 
 ## Monitor page
 
-[`web/monitor.html`](../../web/monitor.html) polls the latest 500 bars while the page is open and draws the same overlay. Spec: [`../spec/live-monitor.md`](../spec/live-monitor.md).
+[`web/monitor.html`](../../web/monitor.html) polls the latest 500 bars while the page is open and appends them to a session series that is not trimmed on the left. Closed bars are scanned in a worker only when that series or the measure options change. The forming bar is drawn and not scanned. Spec: [`../spec/live-monitor.md`](../spec/live-monitor.md).
 
 ## Score page
 
