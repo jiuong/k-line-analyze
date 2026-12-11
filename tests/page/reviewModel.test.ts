@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { measureSecondEntry } from "../../src/analyze/measureSecondEntry.js";
 import {
   REVIEW_TREE,
   collectTreeIds,
@@ -223,6 +224,21 @@ describe("runReview", () => {
       return analysis[0]!.results.flatMap((item) => item.levels.map((level) => level.name));
     };
     expect(swingAt(1)).toEqual(swingAt());
+  });
+
+  it("forwards an empty judge list only to second entry", () => {
+    const abc = abcBull();
+    const viaReview = runReview(
+      abc,
+      { measureIds: ["measureSecondEntry"] },
+      { judges: [] },
+    );
+    const direct = measureSecondEntry(abc, { judges: [] });
+    expect(viaReview.reports[0]?.trades).toEqual(direct.trades);
+
+    const omitted = runReview(abc, { measureIds: ["measureSecondEntry"] });
+    const defaults = measureSecondEntry(abc);
+    expect(omitted.reports[0]?.trades).toEqual(defaults.trades);
   });
 
   it("returns swing trend and reversal signal when both are enabled", () => {

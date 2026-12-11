@@ -5,6 +5,7 @@ import {
   displayMarkText,
   drawAnalysisOverlay,
   drawSetupReports,
+  setupOverlayMarks,
   type OverlayCoords,
 } from "../../src/chart/overlayAnalysis.js";
 import type { AnalysisResult } from "../../src/types/analysis.js";
@@ -693,5 +694,79 @@ describe("drawSetupReports", () => {
     expect(ctx.arc).toHaveBeenCalledWith(70, 30, 4, 0, Math.PI * 2);
     expect(ctx.fillText).toHaveBeenCalledWith("Fail", 76, 24);
     expect(ctx.fillStyle).toBe("#f85149");
+  });
+
+  it("draws the stop and target in force and an exit dot", () => {
+    const ctx = fakeCtx();
+    const prices: number[] = [];
+    const cs: OverlayCoords = {
+      timeToX: () => 40,
+      priceToY: (price) => {
+        prices.push(price);
+        return price;
+      },
+      getPlotArea: () => ({ x: 0, y: 0, width: 200, height: 100 }),
+      getBarSlotWidth: () => 10,
+    };
+    const report: SetupReport = {
+      functionId: "measureSecondEntry",
+      trades: [
+        {
+          basis: "high1",
+          direction: "up",
+          signalTime: "2024-01-01T00:00:00Z",
+          signalPrice: 99,
+          entry: 100,
+          stop: 90,
+          target: 120,
+          risk: 10,
+          reward: 20,
+          rewardRisk: 2,
+          maxRewardRisk: null,
+          outcome: "win",
+          revisions: [],
+          sizeMarks: [],
+          workingOrders: [],
+          activeStop: 95,
+          activeTarget: 110,
+          remainingSize: 0,
+          exit: { time: "2024-01-01T02:00:00Z", price: 110 },
+          targets: [
+            { name: "TP1", price: 120 },
+            { name: "TP2", price: 130 },
+          ],
+          range: { start: "2024-01-01T00:00:00Z", end: "2024-01-01T01:00:00Z" },
+        },
+      ],
+      invalid: [],
+      stats: {
+        count: 1,
+        filled: 1,
+        wins: 1,
+        losses: 0,
+        open: 0,
+        unfilled: 0,
+        winRate: 1,
+        avgRewardRisk: 2,
+      },
+      byBasis: {},
+    };
+
+    const marks = setupOverlayMarks([report]);
+    expect(marks.lines.map((line) => [line.label, line.price])).toEqual([
+      ["Entry", 100],
+      ["Stop", 95],
+      ["TP1", 120],
+      ["TP2", 130],
+      ["Target", 110],
+    ]);
+    expect(marks.points).toEqual([
+      { label: "Exit", time: "2024-01-01T02:00:00Z", price: 110 },
+    ]);
+
+    drawSetupReports(ctx, cs, [report]);
+    expect(prices).toEqual([100, 95, 120, 130, 110, 110]);
+    expect(ctx.fillText).toHaveBeenCalledWith("Exit", 46, 104);
+    expect(ctx.fillStyle).toBe("#d29922");
   });
 });

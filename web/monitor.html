@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>实时监控</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body class="monitor">
+    <header>
+      <form id="monitor">
+        <label>品种 <select id="symbol" name="symbol" required></select></label>
+        <label>周期 <select id="timeframe" name="timeframe" required></select></label>
+        <button type="submit" id="start">开始</button>
+        <button type="button" id="stop" hidden>停止</button>
+        <a class="nav" href="/">Review</a>
+        <a class="nav" href="/score.html">Score</a>
+        <div id="monitor-checks"></div>
+        <div id="judges" hidden></div>
+        <p id="status" role="status"></p>
+      </form>
+    </header>
+    <main>
+      <div id="chart-column">
+        <div id="chart-host"><canvas id="chart"></canvas></div>
+        <div id="setup-trades" aria-label="监控交易"></div>
+      </div>
+    </main>
+    <script type="module" src="./monitor.ts"></script>
+  </body>
+</html>

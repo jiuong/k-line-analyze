@@ -3,12 +3,15 @@ import type { Bar } from "../../src/types/bars.js";
 import {
   measureReport,
   rewardRisk,
+  tradeCashPnl,
+  tradeExitFromResult,
   tradePositionFromCandidate,
   resolveOutcome,
   resolveTradeResult,
   scanTrade,
   scoreTradeStats,
   summarizeTrades,
+  type SetupCandidate,
   type SetupTrade,
 } from "../../src/utils/setupMeasure.js";
 import { toTimeString } from "../../src/utils/time.js";
@@ -681,5 +684,121 @@ describe("scoreTradeStats", () => {
     expect(stats.winRate).toBeNull();
     expect(stats.avgPayoffRatio).toBeNull();
     expect(stats.expectancy).toBeNull();
+  });
+});
+
+function candidate(overrides: Partial<SetupCandidate> = {}): SetupCandidate {
+  return {
+    basis: "high1",
+    direction: "up",
+    signalTime: time(0),
+    signalPrice: 10,
+    entry: 10,
+    stop: 8,
+    target: 14,
+    entryTime: time(0),
+    range: { start: time(0) },
+    ...overrides,
+  };
+}
+
+describe("trade exit", () => {
+  it("records the stop when a planned trade loses", () => {
+    const bars = [bar(0, 10, 9), bar(1, 10.5, 9.5), bar(2, 10, 7)];
+    const report = measureReport("test", bars, [candidate()]);
+    expect(report.trades[0]?.outcome).toBe("loss");
+    expect(report.trades[0]?.exit).toEqual({ time: time(2), price: 8 });
+  });
+
+  it("records the target when a planned trade wins", () => {
+    const bars = [bar(0, 10, 9), bar(1, 10.5, 9.5), bar(2, 15, 10)];
+    const report = measureReport("test", bars, [candidate()]);
+    expect(report.trades[0]?.exit).toEqual({ time: time(2), price: 14 });
+  });
+
+  it("omits exit while the trade is still open", () => {
+    const bars = [bar(0, 10, 9), bar(1, 11, 9.5), bar(2, 12.5, 10)];
+    const report = measureReport("test", bars, [candidate()]);
+    expect(report.trades[0]?.outcome).toBe("open");
+    expect(report.trades[0]?.exit).toBeUndefined();
+  });
+
+  it("uses the size mark that flattens a managed trade", () => {
+    const bars = [bar(0, 10, 9), bar(1, 11.5, 10, 11), bar(2, 15, 11)];
+    const report = measureReport("test", bars, [
+      candidate({
+        manager: (state) => {
+          if (state.bar.time !== bars[1]!.time) return [];
+          return [{ kind: "exit", fraction: 0.5, price: state.bar.close }];
+        },
+      }),
+    ]);
+    expect(report.trades[0]?.outcome).toBe("win");
+    expect(report.trades[0]?.exit).toEqual({ time: time(2), price: 14 });
+  });
+
+  it("uses planned cash when a closed trade has no exit marks", () => {
+    expect(tradeCashPnl(trade({ basis: "a", outcome: "win", reward: 4, rewardRisk: 2 }))).toBe(4);
+    expect(tradeCashPnl(trade({ basis: "b", outcome: "loss", risk: 2 }))).toBe(-2);
+    expect(tradeCashPnl(trade({ basis: "c", outcome: "open" }))).toBeNull();
+  });
+
+  it("sums exit fills for a managed trade", () => {
+    expect(
+      tradeCashPnl(
+        trade({
+          basis: "a",
+          outcome: "win",
+          entry: 10,
+          risk: 2,
+          sizeMarks: [
+            {
+              time: time(1),
+              kind: "exit",
+              price: 11,
+              size: 0.5,
+              remaining: 0.5,
+              averageEntry: 10,
+            },
+            {
+              time: time(2),
+              kind: "exit",
+              price: 14,
+              size: 0.5,
+              remaining: 0,
+              averageEntry: 10,
+            },
+          ],
+        }),
+      ),
+    ).toBe(2.5);
+  });
+
+  it("leaves open and unfilled scans without an exit price", () => {
+    expect(
+      tradeExitFromResult({
+        outcome: "open",
+        maxFavorable: 1,
+        exitTime: time(2),
+        revisions: [],
+        sizeMarks: [],
+        workingOrders: [],
+        activeStop: 8,
+        activeTarget: 14,
+        remainingSize: 1,
+      }),
+    ).toBeUndefined();
+    expect(
+      tradeExitFromResult({
+        outcome: "unfilled",
+        maxFavorable: 0,
+        revisions: [],
+        sizeMarks: [],
+        workingOrders: [],
+        activeStop: 8,
+        activeTarget: 14,
+        remainingSize: 0,
+      }),
+    ).toBeUndefined();
   });
 });

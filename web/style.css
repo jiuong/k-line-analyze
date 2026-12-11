@@ -124,6 +124,12 @@ main {
   color: #8b949e;
 }
 
+#setup-trades .summary {
+  margin: 0;
+  padding: 8px;
+  border-bottom: 1px solid #30363d;
+}
+
 aside {
   overflow: auto;
   padding: 12px;
@@ -333,4 +339,36 @@ table.score button.pin {
 
 table.score .empty {
   color: #8b949e;
+}
+
+body.monitor main {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#monitor-checks,
+#judges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex-basis: 100%;
+}
+
+#judges[hidden] {
+  display: none;
+}
+
+#monitor-checks label,
+#judges label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+#setup-trades h3 {
+  margin: 8px;
+  font-size: 13px;
+}
+
+#setup-trades button {
+  padding: 2px 8px;
 }

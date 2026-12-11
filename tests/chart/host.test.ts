@@ -78,7 +78,7 @@ describe("createChartHost", () => {
         low: 10,
         close: 12,
       },
-    ]);
+    ], { fit: true });
     expect(chart.setTimeViewport).toHaveBeenCalledWith({
       from: "2024-01-01T08:00:00+08:00",
       to: "2024-01-01T09:00:00+08:00",
@@ -96,7 +96,15 @@ describe("createChartHost", () => {
     const { chart } = fakeChart();
     const host = createChartHost(chart as unknown as ChartControls);
     host.setBars([], "H1");
-    expect(chart.setBars).toHaveBeenCalledWith([]);
+    expect(chart.setBars).toHaveBeenCalledWith([], { fit: true });
+    expect(chart.setTimeViewport).not.toHaveBeenCalled();
+  });
+
+  it("skips the viewport when fit is false", () => {
+    const { chart } = fakeChart();
+    const host = createChartHost(chart as unknown as ChartControls);
+    host.setBars(bars, "H1", { fit: false });
+    expect(chart.setBars).toHaveBeenCalledWith(expect.any(Array), { fit: false });
     expect(chart.setTimeViewport).not.toHaveBeenCalled();
   });
 });

@@ -19,6 +19,8 @@ import { measureFailedBreakout } from "../analyze/measureFailedBreakout.js";
 import { measureMajorTrendReversal } from "../analyze/measureMajorTrendReversal.js";
 import { measureSecondEntry } from "../analyze/measureSecondEntry.js";
 import { measureWedge } from "../analyze/measureWedge.js";
+import type { ScoreJudgeId } from "../strategy/scoreCatalog.js";
+import { resolveSecondEntryJudges } from "../strategy/secondEntryJudges.js";
 import type { AnalysisResult, AnalyzeResult } from "../types/analysis.js";
 import type { Bar } from "../types/bars.js";
 import type { SetupReport } from "../utils/setupMeasure.js";
@@ -384,6 +386,11 @@ export function reviewSidebarItems(
 export type ReviewRunOptions = {
   /** Forwarded only to Second Entry classify and measure. Default stays 2. */
   entryCount?: number;
+  /**
+   * Forwarded only to `measureSecondEntry`.
+   * Omit to keep that function's default judges. `[]` attaches none.
+   */
+  judges?: readonly ScoreJudgeId[];
 };
 
 /**
@@ -444,10 +451,14 @@ export function runReview(
   for (const id of collectTreeIds(REVIEW_TREE, "measure")) {
     if (!measureEnabled.has(id)) continue;
     if (id === "measureSecondEntry") {
+      const judges = options?.judges === undefined
+        ? undefined
+        : resolveSecondEntryJudges(options.judges);
       reports.push(
         measureSecondEntry(windowBars, {
           ...secondEntryOptions,
           classified: secondEntryResult,
+          ...(judges !== undefined ? { judges } : {}),
         }),
       );
       continue;
