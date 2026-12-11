@@ -16,7 +16,7 @@ export interface ChartControls {
     options?: { container?: HTMLElement | null },
   ): void;
   unmount(): void;
-  setBars(bars: readonly KlineBar[]): void;
+  setBars(bars: readonly KlineBar[], options?: { fit?: boolean }): void;
   setTimeViewport(viewport: { from: string; to: string }): void;
   registerOverlay(options: {
     layerId: "layer_drawings";
@@ -32,8 +32,11 @@ export type ChartHost = {
     canvas: ChartCanvas,
     options?: { container?: HTMLElement | null },
   ): void;
-  /** Replace candles for the window. Does not touch playback status. */
-  setBars(bars: readonly Bar[], timeframe: TimeFrame): void;
+  /**
+   * Replace candles for the window. Does not touch playback status.
+   * `fit: false` skips the viewport and slot-width reset.
+   */
+  setBars(bars: readonly Bar[], timeframe: TimeFrame, options?: { fit?: boolean }): void;
   /** Replace classify overlay inputs and request a redraw. */
   setResults(results: readonly AnalysisResult[]): void;
   /** Replace measure overlay inputs and request a redraw. */
@@ -60,9 +63,11 @@ export function createChartHost(chart: ChartControls): ChartHost {
         renderer: createAnalysisRenderer(() => ({ results, reports })),
       });
     },
-    setBars(bars, timeframe) {
+    setBars(bars, timeframe, options) {
       const kline = mapBarsToKline(bars, timeframe);
-      chart.setBars(kline);
+      const fit = options?.fit !== false;
+      chart.setBars(kline, { fit });
+      if (!fit) return;
       const first = kline[0];
       const last = kline[kline.length - 1];
       if (first && last) {
@@ -98,8 +103,12 @@ export async function createDefaultChartHost(): Promise<ChartHost> {
     unmount() {
       chart.unmount();
     },
-    setBars(bars) {
+    setBars(bars, options) {
       chart.setBars(bars);
+      if (options?.fit === false) {
+        chart.requestRedraw();
+        return;
+      }
       // setBars stores candles but leaves bar slot width at 0, which stacks every
       // candle on one x. Fit the plot so the query window is actually visible.
       const plotWidth = Math.max(

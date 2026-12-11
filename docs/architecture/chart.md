@@ -87,7 +87,7 @@ API, lifecycle, and field mapping: [module specification](../specification/chart
 2. **Map then paint** — Convert query-window `Bar[]` + caller `timeframe` to `KlineBar[]`, then `setBars`. Optionally `setTimeViewport` for the same window.
 3. **Overlay, not markers** — Register one (or few) `HostChildRenderer`s on `layer_drawings`. Draw each `Level` in `results[].levels` with `timeToX` / `priceToY`; optional range band and name/summary text.
 4. **Time at the edge** — Convert Unix seconds and UTC `TimeString` to `+08:00` before `setBars`, `setTimeViewport`, and `timeToX`. Do not pass raw Unix or `…Z` into the library. After `setBars`, fit bar layout (`fitBarLayoutFromBars`); the library leaves slot width at 0, which stacks every candle on one x.
-5. **Refresh without playback** — New bars → `setBars` again. Overlay-only changes → update renderer inputs and `requestRedraw()`. Never drive `setPlaybackStatus`.
+5. **Refresh without playback** — New bars → `setBars` again. The default fit resets the time viewport and slot width. `fit: false` only replaces candles and redraws. Overlay-only changes → update renderer inputs and `requestRedraw()`. Never drive `setPlaybackStatus`.
 6. **Chart library owns interaction** — Pan, zoom, crosshair, and minimum slot width live in `@trading-playback/kline-chart`. The default host calls `attachPointerInteraction` so the library binds pointer and wheel. This repo does not implement gesture math.
 
 Contract detail: [specification § Integration boundary](../specification/chart.md#integration-boundary), [§ Overlay mapping](../specification/chart.md#overlay-mapping).
@@ -104,6 +104,7 @@ Contract detail: [specification § Integration boundary](../specification/chart.
 | Chart time helper | [`src/utils/time.ts`](../../src/utils/time.ts) `toEast8TimeString` | UTC Unix / `TimeString` → East-8 ISO | done |
 | Package dependency | [`package.json`](../../package.json) | `file:` to kline-chart and shared (`overrides` for `workspace:*`) | done |
 | Review page | [`web/`](../../web/) | Form, canvas, sidebar, setup-trades table | done |
+| Monitor page | [`web/monitor.html`](../../web/monitor.html) | Live poll, paper trades, journal table | done |
 | Bars dev API | [`src/page/barsHandler.ts`](../../src/page/barsHandler.ts) | `GET /api/bars` → `loadBarsWithMeta` | done |
 | Catalog dev API | [`src/page/catalogMiddleware.ts`](../../src/page/catalogMiddleware.ts) | `GET /api/catalog` → sibling `trading.json` | done |
 | Score page | [`web/score.html`](../../web/score.html) | Config plus result table. No chart | done |

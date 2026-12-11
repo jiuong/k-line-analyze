@@ -31,6 +31,8 @@ type SetupTrade = {
   outcome: SetupOutcome;
   /** Owning pattern span; chart draws Entry/Stop/Target only over this range. */
   range: { start: TimeString; end?: TimeString };
+  /** Flattening exit on `win` / `loss`. Omitted for `open` and `unfilled`. */
+  exit?: { time: TimeString; price: number };
   context?: Record<string, unknown>;
 };
 

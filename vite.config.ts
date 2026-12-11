@@ -25,6 +25,7 @@ function barsApi(): Plugin {
         req: IncomingMessage,
         res: ServerResponse,
       ) => Promise<boolean>;
+      type MonitorHttp = ScoreHttp;
 
       server.middlewares.use(async (req, res, next) => {
         try {
@@ -37,6 +38,9 @@ function barsApi(): Plugin {
           const scoreMod = (await server.ssrLoadModule(
             path.join(repoRoot, "src/page/scoreMiddleware.ts"),
           )) as { handleScoreHttp: ScoreHttp };
+          const monitorMod = (await server.ssrLoadModule(
+            path.join(repoRoot, "src/page/monitorMiddleware.ts"),
+          )) as { handleMonitorHttp: MonitorHttp };
           if (await mod.handleBarsHttp(req, res)) {
             return;
           }
@@ -44,6 +48,9 @@ function barsApi(): Plugin {
             return;
           }
           if (await scoreMod.handleScoreHttp(req, res)) {
+            return;
+          }
+          if (await monitorMod.handleMonitorHttp(req, res)) {
             return;
           }
           next();

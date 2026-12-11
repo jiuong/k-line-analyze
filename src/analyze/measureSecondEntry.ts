@@ -27,6 +27,8 @@ export type MeasureSecondEntryOptions = ClassifySecondEntryOptions & TradeManage
    * When set, skips another classify pass.
    */
   classified?: AnalysisResult;
+  /** Win-rate price. Omit to use `TP1`. */
+  targetName?: TakeProfitName;
 };
 
 /** Measure counted entries from `classifySecondEntry` (win-rate target = TP1). */
@@ -39,7 +41,7 @@ export function measureSecondEntry(
     FUNCTION_ID,
     bars,
     attachTradeJudges(
-      secondEntryCandidates(classified),
+      secondEntryCandidates(classified, options?.targetName ?? "TP1"),
       options?.judges ?? secondEntryJudges,
     ),
   );

@@ -63,6 +63,12 @@ export type WorkingOrder = {
   placedAt: TimeString;
 };
 
+/** Filled exit that flattened the position. Absent while open or unfilled. */
+export type TradeExit = {
+  time: TimeString;
+  price: number;
+};
+
 export type SetupTrade = {
   basis: string;
   direction: SetupDirection;
@@ -94,6 +100,8 @@ export type SetupTrade = {
   activeTarget: number;
   /** Size still open. `1` while open, `0` when flat or never filled. */
   remainingSize: number;
+  /** Price and time of the exit that flattened a win or loss. */
+  exit?: TradeExit;
   /** Optional extra target lines (name + price) for overlay labels. */
   targets?: SetupTargetLevel[];
   context?: Record<string, unknown>;
@@ -256,6 +264,8 @@ export function settleSetup(
     activeTarget: settled.activeTarget,
     remainingSize: settled.remainingSize,
   };
+  const exit = tradeExitFromResult(settled);
+  if (exit) trade.exit = exit;
   if (candidate.targets !== undefined) trade.targets = [...candidate.targets];
   if (candidate.context !== undefined) trade.context = candidate.context;
   return { trade };
@@ -359,6 +369,20 @@ export type TradeScan = {
 };
 
 const FLAT_SIZE = 1e-9;
+
+/** Exit that flattened a win or loss. Open and unfilled trades return nothing. */
+export function tradeExitFromResult(result: TradeResult): TradeExit | undefined {
+  if (result.outcome !== "win" && result.outcome !== "loss") return undefined;
+  const flattening = [...result.sizeMarks].reverse().find(
+    (mark) => mark.kind === "exit" && mark.remaining <= FLAT_SIZE,
+  );
+  if (flattening) return { time: flattening.time, price: flattening.price };
+  if (result.exitTime === undefined) return undefined;
+  return {
+    time: result.exitTime,
+    price: result.outcome === "win" ? result.activeTarget : result.activeStop,
+  };
+}
 
 type PositionBook = {
   stop: number;
@@ -850,6 +874,20 @@ export function scoreTradeStats(trades: readonly SetupTrade[]): ScoreTradeStats 
 }
 
 /**
+ * Cash PnL of a closed trade. Exit marks use fill prices.
+ * Without them, a win uses planned `reward` and a loss uses `-risk`.
+ * Open and unfilled trades return null.
+ */
+export function tradeCashPnl(trade: SetupTrade): number | null {
+  if (trade.outcome !== "win" && trade.outcome !== "loss") return null;
+  if (trade.sizeMarks.some((mark) => mark.kind === "exit")) return markedCashPnl(trade);
+  if (trade.outcome === "win") {
+    return trade.rewardRisk !== null && Number.isFinite(trade.rewardRisk) ? trade.reward : null;
+  }
+  return Number.isFinite(trade.risk) ? -trade.risk : null;
+}
+
+/**
  * Realized R of a closed trade. Exit marks use cash PnL / initial risk.
  * Without them, a win uses planned `rewardRisk` and a loss uses `-1`.
  */
@@ -859,15 +897,26 @@ function realizedR(trade: SetupTrade): number | null {
     if (trade.outcome === "win") {
       return trade.rewardRisk !== null && Number.isFinite(trade.rewardRisk) ? trade.rewardRisk : null;
     }
-    return -1;
+    if (trade.outcome === "loss") return -1;
+    return null;
   }
-  if (!(trade.risk > 0)) return null;
+  const pnl = markedCashPnl(trade);
+  if (pnl === null || !(trade.risk > 0)) return null;
+  return pnl / trade.risk;
+}
+
+function markedCashPnl(trade: SetupTrade): number | null {
   let entryNotional = trade.entry;
   let exitNotional = 0;
+  let exitSize = 0;
   for (const mark of trade.sizeMarks) {
+    if (!Number.isFinite(mark.price) || !Number.isFinite(mark.size)) return null;
     if (mark.kind === "add") entryNotional += mark.price * mark.size;
-    else exitNotional += mark.price * mark.size;
+    else {
+      exitNotional += mark.price * mark.size;
+      exitSize += mark.size;
+    }
   }
-  const pnl = positionPnl(trade.direction, entryNotional, exitNotional);
-  return pnl / trade.risk;
+  if (!(exitSize > 0)) return null;
+  return positionPnl(trade.direction, entryNotional, exitNotional);
 }

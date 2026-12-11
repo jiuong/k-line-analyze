@@ -13,6 +13,8 @@
     "web/**/*.ts",
     "src/chart/**/*.ts",
     "src/page/reviewModel.ts",
+    "src/page/closedBars.ts",
+    "src/page/monitorJournal.ts",
     "src/page/queryTime.ts",
     "src/page/scoreTable.ts",
     "src/strategy/scoreCatalog.ts",

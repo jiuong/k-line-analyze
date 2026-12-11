@@ -73,6 +73,13 @@ describe("measureSecondEntry", () => {
     expect(trade.outcome).toBeDefined();
   });
 
+  it("uses TP2 as the win target when targetName is TP2", () => {
+    const report = measureSecondEntry(abcBull(), { targetName: "TP2" });
+    const trade = report.trades[0]!;
+    expect(trade.target).toBe(trade.targets?.find((level) => level.name === "TP2")?.price);
+    expect(trade.target).not.toBe(102);
+  });
+
   it("measures high1 when entryCount is 1", () => {
     const report = measureSecondEntry(abcBull(), { entryCount: 1 });
     expect(report.trades).toHaveLength(1);

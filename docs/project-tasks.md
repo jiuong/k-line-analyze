@@ -335,6 +335,22 @@ Order: batch 0 resolution, then batches 1–3. Tasks inside a batch do not depen
 | impl-judge-micro-double | Exit opinion when the matching micro double is against the position | done | No swing argument. `against` is an `exit` opinion. `with` is `[]` |
 | impl-judge-major-trend-reversal | Exit opinion when the matching major reversal is against the position | done | Factory. `against` is an `exit` opinion. Line-break tighten stays on `impl-judge-trendline-break` |
 
+## Parent: Live monitor
+
+No Linear parent — Linear MCP was unauthenticated. The monitor page polls while it is open. Settlement stays on `scanTrade`. No orders.
+
+| ID | Task | Status | Notes |
+|----|------|--------|-------|
+| spec-live-monitor | Spec for poll, closed-bar settlement, journal, and chart marks | done | `docs/spec/live-monitor.md` |
+| trade-exit-field | Record the flattening exit on `SetupTrade` | done | `exit` from `sizeMarks` or the planned stop/target. Open trades omit it |
+| chart-active-levels | Draw the live stop, target, and exit | done | Shared overlay. `setBars({ fit: false })` skips the viewport reset |
+| monitor-journal | Merge a scan into the journal and tombstone deletes | done | In-window enabled rows follow the scan. Older rows stay. Unchecked functions are not rewritten |
+| api-monitor-journal | Persist one JSON file per symbol and timeframe | done | `GET/PUT /api/monitor/journal`. `testdata/monitor/` is gitignored |
+| ui-live-monitor | Monitor page: poll, optional Second entry judges, table delete | done | `web/monitor.html`. Forming bar is drawn and not scanned |
+| monitor-target | Take-profit select matches the score page | done | Second entry and Failed breakout: `TP1` / `TP2` / `TP3`, default `TP1`. Linear unavailable |
+
+Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
+
 ## How to add tasks
 
 One goal per row; keep scope reviewable and independently testable.

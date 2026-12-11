@@ -50,6 +50,8 @@ Opens a Vite canvas on `http://127.0.0.1:5173`. Symbol and timeframe lists come 
 
 Pattern scoring is a separate page at `http://127.0.0.1:5173/score.html`. It posts `POST /api/score` and shows win rate, expectancy, and payoff ratio. It does not draw candles. Spec: [`docs/spec/score-entry-setups.md`](docs/spec/score-entry-setups.md).
 
+Live monitoring is `http://127.0.0.1:5173/monitor.html`. While that page is open it polls the latest 500 bars, runs the checked measure functions on closed bars, and draws entry, the stop and target in force, and the exit. Second entry can take an entry count of 1, 2, or 3 (default 2) and the same optional judges as the score page. Trades are stored in `testdata/monitor/` and can be deleted. Spec: [`docs/spec/live-monitor.md`](docs/spec/live-monitor.md).
+
 ## Run a score assessment from the CLI
 
 `npm run score` runs the same `scoreEntrySetups` pipeline without the page. It loads bars once, scores one or more judge sets, prints progress to stderr, and can write JSON, CSV, or XLSX.

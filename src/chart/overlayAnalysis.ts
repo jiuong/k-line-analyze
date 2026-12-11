@@ -126,10 +126,108 @@ export function drawAnalysisOverlay(
   ctx.restore();
 }
 
+export type SetupOverlayLine = {
+  label: string;
+  price: number;
+  start: string;
+  end?: string;
+  role: "entry" | "stop" | "target";
+};
+
+export type SetupOverlayPoint = {
+  label: "Exit" | "Fail";
+  time: string;
+  price: number;
+};
+
+/**
+ * Entry, the stop and target in force, named targets, and the flattening
+ * exit. Fail signals keep their planned prices. Times stay UTC.
+ */
+export function setupOverlayMarks(reports: readonly SetupReport[]): {
+  lines: SetupOverlayLine[];
+  points: SetupOverlayPoint[];
+} {
+  const lines: SetupOverlayLine[] = [];
+  const points: SetupOverlayPoint[] = [];
+  for (const report of reports) {
+    for (const trade of report.trades) {
+      pushPlanLines(
+        lines,
+        trade.range,
+        trade.entry,
+        trade.activeStop,
+        trade.activeTarget,
+        trade.targets,
+      );
+      if (trade.exit) {
+        points.push({ label: "Exit", time: trade.exit.time, price: trade.exit.price });
+      }
+    }
+    for (const signal of report.invalid) {
+      pushPlanLines(
+        lines,
+        signal.range,
+        signal.entry,
+        signal.stop,
+        signal.target,
+        signal.targets,
+      );
+      points.push({
+        label: "Fail",
+        time: signal.signalTime,
+        price: signal.signalPrice,
+      });
+    }
+  }
+  return { lines, points };
+}
+
+function pushPlanLines(
+  lines: SetupOverlayLine[],
+  range: { start: string; end?: string },
+  entry: number,
+  stop: number,
+  target: number,
+  targets?: readonly { name: string; price: number }[],
+): void {
+  lines.push({ label: "Entry", price: entry, start: range.start, end: range.end, role: "entry" });
+  lines.push({ label: "Stop", price: stop, start: range.start, end: range.end, role: "stop" });
+  if (targets !== undefined && targets.length > 0) {
+    for (const level of targets) {
+      lines.push({
+        label: level.name,
+        price: level.price,
+        start: range.start,
+        end: range.end,
+        role: "target",
+      });
+    }
+    if (!targets.some((level) => level.price === target)) {
+      lines.push({
+        label: "Target",
+        price: target,
+        start: range.start,
+        end: range.end,
+        role: "target",
+      });
+    }
+    return;
+  }
+  lines.push({
+    label: "Target",
+    price: target,
+    start: range.start,
+    end: range.end,
+    role: "target",
+  });
+}
+
 /**
  * Horizontal Entry / Stop / Target segments over each trade and each Fail
  * signal's pattern range (half a bar-slot past each end), with same-color
- * labels at both ends. A Fail mark sits at the signal price.
+ * labels at both ends. Stop and target use the prices in force. A closed
+ * trade also gets an Exit dot. A Fail mark sits at the signal price.
  */
 export function drawSetupReports(
   ctx: OverlayCanvas,
@@ -142,70 +240,45 @@ export function drawSetupReports(
   ctx.lineWidth = 1;
 
   const halfSlot = cs.getBarSlotWidth() / 2;
-  for (const report of reports) {
-    for (const trade of report.trades) {
-      drawPlanLines(
-        ctx,
-        cs,
-        halfSlot,
-        trade.range,
-        trade.entry,
-        trade.stop,
-        trade.target,
-        trade.targets,
-      );
-    }
-    for (const signal of report.invalid) {
-      drawPlanLines(
-        ctx,
-        cs,
-        halfSlot,
-        signal.range,
-        signal.entry,
-        signal.stop,
-        signal.target,
-        signal.targets,
-      );
-      const x = cs.timeToX(toEast8TimeString(signal.signalTime));
-      const y = cs.priceToY(signal.signalPrice);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      ctx.beginPath();
-      ctx.fillStyle = RED;
-      ctx.arc(x, y, 4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = RED;
-      ctx.textAlign = "left";
-      ctx.fillText("Fail", x + 6, y - 6);
-    }
+  const marks = setupOverlayMarks(reports);
+  for (const line of marks.lines) {
+    drawPlanLine(ctx, cs, halfSlot, line);
+  }
+  for (const point of marks.points) {
+    const x = cs.timeToX(toEast8TimeString(point.time));
+    const y = cs.priceToY(point.price);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const color = point.label === "Exit" ? EXIT : RED;
+    ctx.beginPath();
+    ctx.fillStyle = color;
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.textAlign = "left";
+    ctx.fillText(point.label, x + 6, y - 6);
   }
 
   ctx.restore();
 }
 
-function drawPlanLines(
+function drawPlanLine(
   ctx: OverlayCanvas,
   cs: OverlayCoords,
   halfSlot: number,
-  range: { start: string; end?: string },
-  entry: number,
-  stop: number,
-  target: number,
-  targets?: readonly { name: string; price: number }[],
+  line: SetupOverlayLine,
 ): void {
-  const startX = cs.timeToX(toEast8TimeString(range.start));
-  const endX = range.end ? cs.timeToX(toEast8TimeString(range.end)) : startX;
+  const startX = cs.timeToX(toEast8TimeString(line.start));
+  const endX = line.end ? cs.timeToX(toEast8TimeString(line.end)) : startX;
   if (!Number.isFinite(startX) || !Number.isFinite(endX)) return;
   const left = Math.min(startX, endX) - halfSlot;
   const right = Math.max(startX, endX) + halfSlot;
-  drawSetupLine(ctx, left, right, cs.priceToY(entry), "Entry", ENTRY);
-  drawSetupLine(ctx, left, right, cs.priceToY(stop), "Stop", RED);
-  if (targets !== undefined && targets.length > 0) {
-    for (const level of targets) {
-      drawSetupLine(ctx, left, right, cs.priceToY(level.price), level.name, GREEN);
-    }
-  } else {
-    drawSetupLine(ctx, left, right, cs.priceToY(target), "Target", GREEN);
-  }
+  drawSetupLine(ctx, left, right, cs.priceToY(line.price), line.label, roleColor(line.role));
+}
+
+function roleColor(role: SetupOverlayLine["role"]): string {
+  if (role === "entry") return ENTRY;
+  if (role === "stop") return RED;
+  return GREEN;
 }
 
 function drawSetupLine(
@@ -382,6 +455,7 @@ function drawRange(
 const GREEN = "#3fb950";
 const RED = "#f85149";
 const ENTRY = "#8b949e";
+const EXIT = "#d29922";
 
 const RANGE_NEUTRAL = "#d2a8ff";
 
