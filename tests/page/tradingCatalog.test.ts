@@ -67,6 +67,7 @@ describe("loadTradingCatalog", () => {
   it("loads the sibling trading.json", async () => {
     const catalog = await loadTradingCatalog(defaultTradingCatalogPath);
     expect(catalog.symbols[0]?.code).toBe("XAUUSD");
+    expect(catalog.symbols.find((item) => item.code === "BTCUSD")?.label).toBe("比特币");
     expect(catalog.timeframes[0]?.code).toBe("M5");
     expect(catalog.timeframes.map((item) => item.code)).not.toContain("M1");
   });
