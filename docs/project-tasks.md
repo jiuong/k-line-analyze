@@ -337,7 +337,7 @@ Order: batch 0 resolution, then batches 1–3. Tasks inside a batch do not depen
 
 ## Parent: Live monitor
 
-No Linear parent — Linear MCP was unauthenticated. The monitor page polls while it is open. Settlement stays on `scanTrade`. No orders.
+No Linear parent for the original page. Later server work is [JIU-333](https://linear.app/jiuong/issue/JIU-333), [JIU-334](https://linear.app/jiuong/issue/JIU-334), and [JIU-335](https://linear.app/jiuong/issue/JIU-335). The dev server pulls and analyzes. The page paints pushed snapshots. Settlement stays on `scanTrade`. No orders.
 
 | ID | Task | Status | Notes |
 |----|------|--------|-------|
@@ -350,6 +350,7 @@ No Linear parent — Linear MCP was unauthenticated. The monitor page polls whil
 | monitor-target | Take-profit select matches the score page | done | Second entry and Failed breakout: `TP1` / `TP2` / `TP3`, default `TP1`. Linear unavailable |
 | monitor-session-bars | Keep session bars and scan only when closed inputs change | done | [JIU-333](https://linear.app/jiuong/issue/JIU-333). Append-only buffer, worker `runReview`, journal backfill. Close-priced judges stay on that scan |
 | mt5-server-clock | Store MT5 bar times as real UTC | done | [JIU-334](https://linear.app/jiuong/issue/JIU-334) tracks it here; code is in `D:/code/services/mt5`. Tip uses `copy_rates_from_pos`. Offset is the nearest whole hour of tick time minus `time.time()`. Chart labels stay Beijing time |
+| monitor-server-push | Pull and analyze in the dev server, push snapshots | done | [JIU-335](https://linear.app/jiuong/issue/JIU-335). One session. Hide or close does not stop it. Stop or server exit does |
 
 Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
 

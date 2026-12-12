@@ -1,38 +1,29 @@
 import { createDefaultChartHost, type ChartHost } from "../src/chart/host.js";
 import { closedBars } from "../src/page/closedBars.js";
 import {
-  MONITOR_BAR_COUNT,
-  MONITOR_POLL_MS,
-  deleteMonitorTrade,
   journalToReports,
-  mergeMonitorJournal,
   monitorRows,
   monitorSummary,
   type MonitorJournalFile,
 } from "../src/page/monitorJournal.js";
 import type { ReviewRunOptions } from "../src/page/reviewModel.js";
-import {
-  closedScanChanged,
-  closedScanKey,
-  earliestMarkUnix,
-  mergeSessionBars,
-  type ClosedScanKey,
-} from "../src/page/sessionBars.js";
-import { yieldForPaint } from "../src/page/yieldForPaint.js";
 import { SCORE_FUNCTIONS, SECOND_ENTRY_JUDGES, type ScoreJudgeId } from "../src/strategy/scoreCatalog.js";
 import type { Bar, TimeFrame } from "../src/types/bars.js";
-import type { SetupReport } from "../src/utils/setupMeasure.js";
 import { isTimeFrame } from "../src/types/bars.js";
 import { toTimeString } from "../src/utils/time.js";
 import { isTakeProfitName, type TakeProfitName } from "../src/utils/takeProfit.js";
 
 type CatalogOption = { code: string; label: string };
 
-type BarsPayload = {
-  data: Bar[];
-  error?: string;
-  meta?: { degraded?: boolean; mt5_error?: string | null };
-  source?: "local" | "mt5";
+type MonitorSnapshot = {
+  running: boolean;
+  symbol: string;
+  timeframe: string;
+  measureIds: string[];
+  options: ReviewRunOptions;
+  bars: Bar[];
+  journal: MonitorJournalFile | null;
+  status: string;
 };
 
 const form = document.querySelector<HTMLFormElement>("#monitor");
@@ -68,11 +59,12 @@ for (const item of SCORE_FUNCTIONS) {
   const box = document.createElement("input");
   box.type = "checkbox";
   box.dataset.measure = item.id;
+  box.addEventListener("change", () => {
+    syncParams();
+    void pushOptions();
+  });
   label.append(box, document.createTextNode(item.label));
   checksEl.append(label);
-  if (item.id === "measureSecondEntry" || item.targets.length > 0) {
-    box.addEventListener("change", syncParams);
-  }
 }
 
 const failedTargetEl = document.createElement("div");
@@ -93,6 +85,9 @@ for (const value of [1, 2, 3]) {
   countSelect.append(option);
 }
 countSelect.value = "2";
+countSelect.addEventListener("change", () => {
+  void pushOptions();
+});
 countLabel.append(countSelect);
 judgesEl.append(countLabel);
 
@@ -102,6 +97,9 @@ for (const judge of SECOND_ENTRY_JUDGES) {
   box.type = "checkbox";
   box.dataset.judge = judge.id;
   box.checked = true;
+  box.addEventListener("change", () => {
+    void pushOptions();
+  });
   label.append(box, document.createTextNode(judge.label));
   judgesEl.append(label);
 }
@@ -109,18 +107,13 @@ for (const judge of SECOND_ENTRY_JUDGES) {
 const hostReady = createDefaultChartHost();
 let host: ChartHost | null = null;
 let mounted = false;
-let running = false;
 let fitted = false;
-let timer = 0;
+let paintedKey = "";
 let journal: MonitorJournalFile | null = null;
-let sessionBars: Bar[] = [];
-let scanKey: ClosedScanKey | undefined;
-let savedJournal = "";
 let lastClosedTime: string | undefined;
-let tail: Promise<void> = Promise.resolve();
-let session = 0;
-let scanWorker: Worker | null = null;
-let scanSeq = 0;
+let applying = false;
+let armed = false;
+let stream: EventSource | null = null;
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -128,28 +121,35 @@ form.addEventListener("submit", (event) => {
 });
 
 stopButton.addEventListener("click", () => {
-  stop();
+  void stop();
 });
 
 symbolSelect.addEventListener("change", () => {
-  if (running) stop();
+  if (applying || stopButton.hidden) return;
+  void stop();
 });
 
 timeframeSelect.addEventListener("change", () => {
-  if (running) stop();
+  if (applying || stopButton.hidden) return;
+  void stop();
 });
 
 window.addEventListener("pagehide", () => {
-  stop();
-  scanWorker?.terminate();
-  scanWorker = null;
+  stream?.close();
+  stream = null;
   if (mounted && host) {
     host.unmount();
     mounted = false;
   }
 });
 
-void loadCatalog();
+window.addEventListener("pageshow", () => {
+  connect();
+});
+
+void loadCatalog().finally(() => {
+  connect();
+});
 
 function syncParams(): void {
   judgesEl!.hidden = !measureChecked("measureSecondEntry");
@@ -175,6 +175,9 @@ function appendTargetSelect(parent: HTMLElement, functionId: string): void {
     select.append(option);
   }
   select.value = "TP1";
+  select.addEventListener("change", () => {
+    void pushOptions();
+  });
   label.append(select);
   parent.append(label);
 }
@@ -194,7 +197,7 @@ function selectedMeasures(): string[] {
   ).filter((id) => id !== "");
 }
 
-function reviewOptions(measureIds: readonly string[]) {
+function reviewOptions(measureIds: readonly string[]): ReviewRunOptions {
   const targets: {
     measureSecondEntry?: TakeProfitName;
     measureFailedBreakout?: TakeProfitName;
@@ -212,6 +215,19 @@ function reviewOptions(measureIds: readonly string[]) {
       ? { entryCount: readEntryCount(), judges: selectedJudges() }
       : {}),
     ...(Object.keys(targets).length > 0 ? { targets } : {}),
+  };
+}
+
+function sessionBody(): Record<string, unknown> {
+  const measureIds = selectedMeasures();
+  const options = reviewOptions(measureIds);
+  return {
+    symbol: symbolSelect!.value.trim(),
+    timeframe: timeframeSelect!.value.trim(),
+    measureIds,
+    ...(options.entryCount !== undefined ? { entryCount: options.entryCount } : {}),
+    ...(options.judges !== undefined ? { judges: options.judges } : {}),
+    ...(options.targets !== undefined ? { targets: options.targets } : {}),
   };
 }
 
@@ -266,13 +282,12 @@ function fillSelect(
   }
 }
 
-function enqueue(task: () => Promise<void>): Promise<void> {
-  const run = tail.then(task, task);
-  tail = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+function connect(): void {
+  stream?.close();
+  stream = new EventSource("/api/monitor/stream");
+  stream.onmessage = (event) => {
+    applySnapshot(JSON.parse(event.data) as MonitorSnapshot);
+  };
 }
 
 async function start(): Promise<void> {
@@ -282,167 +297,94 @@ async function start(): Promise<void> {
     statusEl!.textContent = "请选择品种和周期";
     return;
   }
-  stop();
-  const sessionId = session;
-  running = true;
-  fitted = false;
-  sessionBars = [];
-  scanKey = undefined;
-  savedJournal = "";
-  startButton!.hidden = true;
-  stopButton!.hidden = false;
-  statusEl!.textContent = "读取交易记录…";
-  try {
-    journal = await fetchJournal(symbol, timeframe);
-  } catch (err) {
-    running = false;
-    startButton!.hidden = false;
-    stopButton!.hidden = true;
-    statusEl!.textContent = err instanceof Error ? err.message : String(err);
-    return;
-  }
-  renderTable();
-  await enqueue(() => tick(symbol, timeframe, sessionId));
-  if (!running || sessionId !== session) return;
-  timer = window.setInterval(() => {
-    void enqueue(() => tick(symbol, timeframe, sessionId));
-  }, MONITOR_POLL_MS);
-}
-
-function stop(): void {
-  running = false;
-  session += 1;
-  window.clearInterval(timer);
-  timer = 0;
-  startButton!.hidden = false;
-  stopButton!.hidden = true;
-}
-
-async function tick(symbol: string, timeframe: TimeFrame, sessionId: number): Promise<void> {
-  if (!running || sessionId !== session) return;
-  try {
-    const payload = await fetchBars(symbol, timeframe);
-    if (!running || sessionId !== session) return;
-    if (!payload) return;
-    let incoming = payload.data;
-    if (sessionBars.length === 0 && journal && journal.trades.length > 0) {
-      const earliest = earliestMarkUnix(journal.trades);
-      const first = incoming[0]?.time;
-      if (earliest !== undefined && first !== undefined && earliest < first) {
-        const older = await fetchBarsFrom(symbol, timeframe, earliest);
-        if (older) incoming = mergeSessionBars(older, incoming);
-      }
-    }
-    if (!running || sessionId !== session) return;
-    sessionBars = mergeSessionBars(sessionBars, incoming);
-    const closed = closedBars(sessionBars, timeframe, Math.floor(Date.now() / 1000));
-    const measureIds = selectedMeasures();
-    const options = reviewOptions(measureIds);
-    const nextKey = closedScanKey(closed, scanOptionsKey(measureIds, options));
-    const scan = closedScanChanged(scanKey, nextKey);
-    if (!scan || !journal) {
-      await paint(sessionBars, closed, false);
-      writeStatus(payload, sessionBars.length);
-      return;
-    }
-    statusEl!.textContent = "计算中";
-    await yieldForPaint();
-    if (!running || sessionId !== session || !journal) return;
-    const reports = await scanReports(closed, measureIds, options);
-    if (!running || sessionId !== session || !journal) return;
-    const windowStart = closed[0] ? toTimeString(closed[0].time) : undefined;
-    journal = mergeMonitorJournal(journal, reports, {
-      enabledIds: measureIds,
-      ...(windowStart !== undefined ? { windowStart } : {}),
-    });
-    const body = journalKey(journal);
-    const changed = body !== savedJournal;
-    if (!running || sessionId !== session) return;
-    await paint(sessionBars, closed, true);
-    if (changed) {
-      journal = await saveJournal(journal);
-      savedJournal = journalKey(journal);
-    }
-    scanKey = nextKey;
-    writeStatus(payload, sessionBars.length);
-  } catch (err) {
-    if (!running || sessionId !== session) return;
-    statusEl!.textContent = err instanceof Error ? err.message : String(err);
-  }
-}
-
-function scanOptionsKey(measureIds: readonly string[], options: ReviewRunOptions): string {
-  return JSON.stringify({ measureIds, options });
-}
-
-function journalKey(book: MonitorJournalFile): string {
-  const rows = book.trades.map((row) => [
-    row.key,
-    row.trade.outcome,
-    row.trade.activeStop,
-    row.trade.activeTarget,
-    row.trade.exit?.time ?? "",
-    row.trade.exit?.price ?? "",
-    row.trade.remainingSize,
-  ]);
-  return JSON.stringify({ rows, deleted: book.deleted });
-}
-
-function writeStatus(payload: BarsPayload, count: number): void {
-  const degraded = payload.meta?.degraded ? " (degraded)" : "";
-  const note = payload.meta?.mt5_error ? ` ${payload.meta.mt5_error}` : "";
-  statusEl!.textContent = `${payload.source ?? "mt5"}${degraded} · ${count} 根${note}`;
-}
-
-function reviewWorker(): Worker {
-  if (!scanWorker) {
-    scanWorker = new Worker(new URL("./monitorScan.worker.ts", import.meta.url), { type: "module" });
-  }
-  return scanWorker;
-}
-
-function scanReports(
-  bars: readonly Bar[],
-  measureIds: readonly string[],
-  options: ReviewRunOptions,
-): Promise<SetupReport[]> {
-  if (measureIds.length === 0 || bars.length === 0) return Promise.resolve([]);
-  const id = ++scanSeq;
-  const worker = reviewWorker();
-  return new Promise((resolve, reject) => {
-    const onMessage = (event: MessageEvent<{ id: number; reports?: SetupReport[]; error?: string }>) => {
-      if (event.data.id !== id) return;
-      cleanup();
-      if (event.data.error) reject(new Error(event.data.error));
-      else resolve(event.data.reports ?? []);
-    };
-    const onError = () => {
-      cleanup();
-      reject(new Error("scan failed"));
-    };
-    const cleanup = () => {
-      worker.removeEventListener("message", onMessage);
-      worker.removeEventListener("error", onError);
-    };
-    worker.addEventListener("message", onMessage);
-    worker.addEventListener("error", onError);
-    worker.postMessage({ id, bars, measureIds, options });
+  armed = true;
+  const response = await fetch("/api/monitor/session", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(sessionBody()),
   });
+  const body = (await response.json()) as { error?: string };
+  if (!response.ok) statusEl!.textContent = body.error ?? response.statusText;
 }
 
-async function paint(bars: readonly Bar[], closed: readonly Bar[], scanned: boolean): Promise<void> {
+async function stop(): Promise<void> {
+  const response = await fetch("/api/monitor/session", { method: "DELETE" });
+  const body = (await response.json()) as { error?: string };
+  if (!response.ok) statusEl!.textContent = body.error ?? response.statusText;
+}
+
+async function pushOptions(): Promise<void> {
+  if (applying || stopButton!.hidden) return;
+  const measureIds = selectedMeasures();
+  const options = reviewOptions(measureIds);
+  const response = await fetch("/api/monitor/session", {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      measureIds,
+      ...(options.entryCount !== undefined ? { entryCount: options.entryCount } : {}),
+      ...(options.judges !== undefined ? { judges: options.judges } : {}),
+      ...(options.targets !== undefined ? { targets: options.targets } : {}),
+    }),
+  });
+  const body = (await response.json()) as { error?: string };
+  if (!response.ok) statusEl!.textContent = body.error ?? response.statusText;
+}
+
+function applySnapshot(snapshot: MonitorSnapshot): void {
+  statusEl!.textContent = snapshot.status;
+  startButton!.hidden = snapshot.running;
+  stopButton!.hidden = !snapshot.running;
+  if (snapshot.running && !armed) adoptSession(snapshot);
+  journal = snapshot.journal;
+  const key = `${snapshot.symbol}|${snapshot.timeframe}`;
+  if (key !== paintedKey) {
+    fitted = false;
+    paintedKey = key;
+  }
+  if (snapshot.bars.length > 0) void paint(snapshot.bars, snapshot.timeframe);
+  else renderTable();
+}
+
+function adoptSession(snapshot: MonitorSnapshot): void {
+  applying = true;
+  if (snapshot.symbol !== "") symbolSelect!.value = snapshot.symbol;
+  if (isTimeFrame(snapshot.timeframe)) timeframeSelect!.value = snapshot.timeframe;
+  for (const box of Array.from(checksEl!.querySelectorAll<HTMLInputElement>("input[data-measure]"))) {
+    box.checked = snapshot.measureIds.includes(box.dataset.measure ?? "");
+  }
+  syncParams();
+  if (snapshot.options.entryCount !== undefined) countSelect.value = String(snapshot.options.entryCount);
+  const judges = new Set(snapshot.options.judges ?? []);
+  for (const box of Array.from(judgesEl!.querySelectorAll<HTMLInputElement>("input[data-judge]"))) {
+    if (snapshot.options.judges) box.checked = judges.has(box.dataset.judge as ScoreJudgeId);
+  }
+  const targets = snapshot.options.targets;
+  if (targets?.measureSecondEntry) setTarget("measureSecondEntry", targets.measureSecondEntry);
+  if (targets?.measureFailedBreakout) setTarget("measureFailedBreakout", targets.measureFailedBreakout);
+  applying = false;
+  armed = true;
+}
+
+function setTarget(functionId: string, value: string): void {
+  const select = document.querySelector<HTMLSelectElement>(
+    `select[data-role="target"][data-function-id="${functionId}"]`,
+  );
+  if (select) select.value = value;
+}
+
+async function paint(bars: readonly Bar[], timeframe: string): Promise<void> {
   const chart = await hostReady;
   host = chart;
   if (!mounted) {
     chart.mount(canvas!, { container: chartHost });
     mounted = true;
   }
-  const timeframe = timeframeSelect!.value;
   if (!isTimeFrame(timeframe)) return;
   chart.setBars(bars, timeframe, { fit: !fitted });
   fitted = true;
+  const closed = closedBars(bars, timeframe, Math.floor(Date.now() / 1000));
   lastClosedTime = closed.length > 0 ? toTimeString(closed[closed.length - 1]!.time) : undefined;
-  if (!scanned) return;
   chart.setReports(journal ? journalToReports(journal, lastClosedTime) : []);
   renderTable();
 }
@@ -518,7 +460,7 @@ function renderSection(title: string, rows: ReturnType<typeof monitorRows>["open
     button.type = "button";
     button.textContent = "删除";
     button.addEventListener("click", () => {
-      void enqueue(() => removeTrade(row.key));
+      void removeTrade(row.key);
     });
     action.append(button);
     tr.append(action);
@@ -530,77 +472,15 @@ function renderSection(title: string, rows: ReturnType<typeof monitorRows>["open
 }
 
 async function removeTrade(key: string): Promise<void> {
-  if (!journal) return;
-  const previous = journal;
-  journal = deleteMonitorTrade(journal, key);
-  renderTable();
-  if (host) host.setReports(journalToReports(journal, lastClosedTime));
-  try {
-    journal = await saveJournal(journal);
-    savedJournal = journalKey(journal);
-  } catch (err) {
-    journal = previous;
-    renderTable();
-    if (host) host.setReports(journalToReports(journal, lastClosedTime));
-    statusEl!.textContent = err instanceof Error ? err.message : String(err);
-  }
-}
-
-async function fetchBars(symbol: string, timeframe: TimeFrame): Promise<BarsPayload | null> {
-  const params = new URLSearchParams({
-    symbol,
-    timeframe,
-    count: String(MONITOR_BAR_COUNT),
-    refresh: "1",
-  });
-  const response = await fetch(`/api/bars?${params.toString()}`);
-  const body = (await response.json()) as BarsPayload;
-  if (!response.ok || !Array.isArray(body.data)) {
-    statusEl!.textContent = body.error ?? response.statusText;
-    return null;
-  }
-  return body;
-}
-
-async function fetchBarsFrom(
-  symbol: string,
-  timeframe: TimeFrame,
-  fromUnix: number,
-): Promise<Bar[] | null> {
-  const params = new URLSearchParams({
-    symbol,
-    timeframe,
-    from: String(fromUnix),
-    to: String(Math.floor(Date.now() / 1000)),
-  });
-  const response = await fetch(`/api/bars?${params.toString()}`);
-  const body = (await response.json()) as BarsPayload;
-  if (!response.ok || !Array.isArray(body.data)) return null;
-  return body.data;
-}
-
-async function fetchJournal(symbol: string, timeframe: TimeFrame): Promise<MonitorJournalFile> {
-  const params = new URLSearchParams({ symbol, timeframe });
-  const response = await fetch(`/api/monitor/journal?${params.toString()}`);
-  const body = (await response.json()) as MonitorJournalFile & { error?: string };
-  if (!response.ok) {
-    throw new Error(body.error ?? response.statusText);
-  }
-  return body;
-}
-
-async function saveJournal(next: MonitorJournalFile): Promise<MonitorJournalFile> {
-  const params = new URLSearchParams({ symbol: next.symbol, timeframe: next.timeframe });
-  const response = await fetch(`/api/monitor/journal?${params.toString()}`, {
-    method: "PUT",
+  const symbol = symbolSelect!.value.trim();
+  const timeframe = timeframeSelect!.value.trim();
+  const response = await fetch("/api/monitor/session/delete", {
+    method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(next),
+    body: JSON.stringify({ symbol, timeframe, key }),
   });
-  const body = (await response.json()) as MonitorJournalFile & { error?: string };
-  if (!response.ok) {
-    throw new Error(body.error ?? response.statusText);
-  }
-  return body;
+  const body = (await response.json()) as { error?: string };
+  if (!response.ok) statusEl!.textContent = body.error ?? response.statusText;
 }
 
 function formatPrice(value: number): string {
