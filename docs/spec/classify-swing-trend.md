@@ -48,7 +48,7 @@ function classifySwingTrend(
 |-------|----------|-------|
 | `bars` | yes | Caller-supplied OHLC array. Non-array or length 0 throws `TypeError` |
 | `options.swingSpan` | no | Integer `>= 1`, default `2`. Forwarded into `findSwingLegs` for trend merge |
-| `options.entrySwingSpan` | no | Integer `>= 1`, default `1`. Legs for H2/L2 marks via `findSecondEntriesFrom` |
+| `options.entrySwingSpan` | no | Integer `>= 1`, default `1`. Passed to `findSecondEntriesFrom` to place P1 for H2/L2 marks |
 | `options.attachEntryMarks` | no | Default `true`. When `false`, skip H2/L2 attachment |
 
 ## Dependencies
@@ -61,7 +61,7 @@ function classifySwingTrend(
 | `fillSummary` | **exists** | `src/utils/summary.ts` |
 | `AnalysisResult` types | **exists** | `bull_trend` / `bear_trend` / `minor_bull_trend` / `minor_bear_trend` / `trading_range` / `unclear`; endpoints `BullTrendStart` / `BullTrendEnd` / `BearTrendStart` / `BearTrendEnd`; entry marks `H2` / `L2` from second-entry logic |
 | `isSingleLegTrend` | **exists** | [`src/utils/trendLeg.ts`](../../src/utils/trendLeg.ts). Narrow-segment trading-range rewrite |
-| `findSecondEntriesFrom` | **exists** | [`src/utils/secondEntries.ts`](../../src/utils/secondEntries.ts). Pullback-window H2/L2 (not full-series `countAdjacentEntries`) |
+| `findSecondEntriesFrom` | **exists** | [`src/utils/secondEntries.ts`](../../src/utils/secondEntries.ts). Bar-counted H2/L2 inside `bull_trend` / `bear_trend` (not full-series `countAdjacentEntries`). A new extreme resets the count |
 
 This function does not call `classifyReversalSignal` or `classifyTradingRange`.
 
@@ -82,7 +82,7 @@ This function does not call `classifyReversalSignal` or `classifyTradingRange`.
 4. Convert each merged trend to an `AnalyzeResult`: `range` from first impulse start bar open through last impulse end bar open; levels `Bull/BearTrendStart` = first impulse start price/time; `Bull/BearTrendEnd` = last impulse end price/time.
 5. **Trading range.** Same as before: for each segment with at least 3 bars, span ≤ 1.5× average height, and not `isSingleLegTrend` → `trading_range` with `RangeHigh` / `RangeLow`. Runs before top-level minor nesting.
 6. **Minor cycle (top-level).** Same left-mid-right nest as before for sequential primaries (at most 3 bars, price-contained, outers merge). Nested pullback trends already emitted in step 3 are listed immediately after their parent and are not re-processed as mid candidates unless they appear as sequential primaries.
-7. **Entry marks.** `findSecondEntriesFrom` with `entrySwingSpan` (default 1) against majors from this pass (`swingSpan`, default 2); attach `H2` / `L2` to the covering `bull_trend` / `bear_trend`. Skip when `attachEntryMarks: false`.
+7. **Entry marks.** `findSecondEntriesFrom` (default `entryCount` 2) against majors from this pass (`swingSpan`, default 2). `entrySwingSpan` (default 1) only places P1. Attach `H2` / `L2` to the covering `bull_trend` / `bear_trend`. Skip when `attachEntryMarks: false`.
 8. Assemble `summary`, `confidence: 1`, `evidence: {}`.
 
 Callers should pass bars in time order.

@@ -41,13 +41,13 @@ export type SecondEntryEvidence = {
 export type ClassifySecondEntryOptions = {
   tickSize?: number;
   /**
-   * Which hinge to emit in each pullback window.
-   * Integer `>= 1`. Default `2` (`high2` / `low2`).
+   * Which bar-counted pullback break to emit inside a major trend.
+   * Integer `>= 1`. Default `2` (`high2` / `low2`). A new extreme resets the count.
    */
   entryCount?: number;
   /** Span for `classifySwingTrend` majors. Default `2`. */
   majorSwingSpan?: number;
-  /** Span for pullback-window hinge legs. Default `1`. */
+  /** Span for the swing leg that places P1. Default `1`. */
   entrySwingSpan?: number;
   /**
    * Alias for `majorSwingSpan` when that field is omitted (backward compat).
@@ -62,11 +62,10 @@ export type ClassifySecondEntryOptions = {
 };
 
 /**
- * Pullback-scoped counted entries (`highN` / `lowN`) with fib-extension targets.
- * Default N is 2. A miss is `unclear`.
+ * Bar-counted entries (`highN` / `lowN`) inside a major trend, with fib-extension targets.
+ * Default N is 2. A new trend extreme resets the count. A miss is `unclear`.
  *
- * Majors use a coarser span (default 2); entry hinges use a finer span
- * (default 1).
+ * Majors use a coarser span (default 2). `entrySwingSpan` (default 1) only places P1.
  */
 export function classifySecondEntry(
   bars: Bar[],

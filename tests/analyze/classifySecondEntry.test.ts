@@ -73,7 +73,7 @@ describe("classifySecondEntry", () => {
     expect(reused).toEqual(fresh);
   });
 
-  it("returns unclear when there is no second with-trend hinge", () => {
+  it("returns unclear when there is no second pullback break", () => {
     const bars = [
       bar(0, 10, 12, 8, 11),
       bar(1, 10, 11.5, 8.5, 10),
@@ -91,7 +91,7 @@ describe("classifySecondEntry", () => {
     expect(result.evidence.items).toEqual([]);
   });
 
-  it("emits high2 on the second hinge of a bull ABC pullback (defaults major=2 entry=1)", () => {
+  it("emits high2 on the second bar-counted break of a bull pullback", () => {
     const result = classifySecondEntry(abcBull());
     expect(result.results.map((item) => item.name)).toEqual(["high2"]);
     expect(result.summary).toBe("entries=1; last=high2");
@@ -126,7 +126,7 @@ describe("classifySecondEntry", () => {
     expect(stop?.price).toBe(19.5);
   });
 
-  it("emits low2 on the second hinge of a bear ABC pullback", () => {
+  it("emits low2 on the second bar-counted break of a bear pullback", () => {
     const result = classifySecondEntry(abcBear());
     expect(result.results.some((item) => item.name === "low2")).toBe(true);
   });
@@ -151,7 +151,7 @@ describe("classifySecondEntry", () => {
     expect(first.evidence.items[0]?.priorLegHeld).toBeNull();
   });
 
-  it("returns unclear when the window has fewer hinges than entryCount", () => {
+  it("returns unclear when fewer pullback breaks occur than entryCount", () => {
     const result = classifySecondEntry(abcBull(), { entryCount: 3 });
     expect(result.results.map((item) => item.name)).toEqual(["unclear"]);
     expect(result.summary).toBe("entries=0; last=unclear");

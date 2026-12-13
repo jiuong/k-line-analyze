@@ -116,7 +116,7 @@ describe("findSecondEntriesFrom", () => {
     }
   });
 
-  it("returns the first hinge when entryCount is 1", () => {
+  it("returns the first pullback break when entryCount is 1", () => {
     const bars = abcBull();
     const majors = [major("bull_trend", 0, 14)];
     const first = findSecondEntriesFrom(bars, majors, undefined, { entryCount: 1 });
@@ -145,49 +145,73 @@ describe("findSecondEntriesFrom", () => {
     ).toThrow(/entrySwingSpan/);
   });
 
-  it("does not let an early open impulse starve a later high2", () => {
-    // Early bull impulse never gets a newer HH; later ABC still must emit high2.
+  it("emits one high2 when two pullbacks break before a new high", () => {
     const bars = [
-      bar(0, 10, 12, 5, 6), // deep early low
-      bar(1, 6, 40, 5.5, 39), // early high 40 — no later HH above 40
-      bar(2, 39, 39.5, 38, 38.5),
-      ...abcBull().map((b, index) =>
-        bar(index + 3, b.open, b.high, b.low, b.close),
-      ),
+      bar(0, 8, 10, 7, 9),
+      bar(1, 9, 9, 8, 8.5),
+      bar(2, 8.5, 9.5, 8.2, 9.4),
+      bar(3, 9.4, 9.2, 8.4, 8.6),
+      bar(4, 8.6, 9.6, 8.5, 9.5),
     ];
-    const majors = [major("bull_trend", 0, bars.length - 1)];
-    const hits = findSecondEntriesFrom(bars, majors, undefined, {
-      entrySwingSpan: 1,
+    const hits = findSecondEntriesFrom(bars, [major("bull_trend", 0, 4)], undefined);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      bull: true,
+      breakIndex: 4,
+      entryPrice: 9.2,
+      p2Price: 10,
+      windowHingeCount: 2,
     });
-    expect(hits.some((hit) => hit.bull)).toBe(true);
+    expect(hits[0]!.p1Price).toBeLessThan(hits[0]!.entryPrice);
   });
 
-  it("emits high2 from an open pullback when the series ends without a newer extreme", () => {
-    // Impulse high 70, two pullback hinges, second with-trend end 68 < 70 → open window.
-    const openBars = [
-      bar(0, 50, 55, 48, 52),
-      bar(1, 52, 54, 40, 42),
-      bar(2, 22, 35, 20, 34),
-      bar(3, 34, 55, 33, 54),
-      bar(4, 54, 70, 53, 68),
-      bar(5, 66, 67, 58, 59),
-      bar(6, 59, 60, 50, 51),
-      bar(7, 51, 58, 50.5, 57),
-      bar(8, 57, 62, 56, 61),
-      bar(9, 60, 61, 54, 55),
-      bar(10, 55, 56, 52, 53),
-      bar(11, 54, 68, 53, 67),
-      bar(12, 67, 67.5, 66, 66.5),
-      bar(13, 66.5, 67, 65, 65.5),
+  it("resets the count when the first pullback break makes a new high", () => {
+    const bars = [
+      bar(0, 8, 10, 7, 9),
+      bar(1, 9, 9, 8, 8.5),
+      bar(2, 8.5, 12, 8.2, 11),
+      bar(3, 11, 11, 10, 10.5),
     ];
-    const majors = [major("bull_trend", 0, openBars.length - 1)];
-    const hits = findSecondEntriesFrom(openBars, majors, undefined, {
-      entrySwingSpan: 1,
+    const hits = findSecondEntriesFrom(bars, [major("bull_trend", 0, 3)], undefined);
+    expect(hits.filter((hit) => hit.bull)).toEqual([]);
+    const first = findSecondEntriesFrom(bars, [major("bull_trend", 0, 3)], undefined, {
+      entryCount: 1,
     });
-    expect(hits.some((hit) => hit.bull)).toBe(true);
-    const hit = hits.find((item) => item.bull)!;
-    expect(hit.p2Price).toBe(70);
-    expect(hit.entryPrice).toBeLessThanOrEqual(hit.p2Price);
+    expect(first.map((hit) => hit.breakIndex)).toEqual([2]);
+  });
+
+  it("emits another high2 after the count resets", () => {
+    const bars = [
+      bar(0, 8, 10, 7, 9),
+      bar(1, 9, 9, 8, 8.5),
+      bar(2, 8.5, 12, 8.2, 11),
+      bar(3, 11, 11, 10, 10.5),
+      bar(4, 10.5, 11.5, 10.2, 11.4),
+      bar(5, 11.4, 11.2, 10.6, 10.8),
+      bar(6, 10.8, 11.6, 10.7, 11.5),
+    ];
+    const hits = findSecondEntriesFrom(bars, [major("bull_trend", 0, 6)], undefined);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      bull: true,
+      breakIndex: 6,
+      entryPrice: 11.2,
+      p2Price: 12,
+    });
+  });
+
+  it("drops the break when P1 stays above the entry", () => {
+    const bars = [
+      bar(0, 119, 120, 115, 116),
+      bar(1, 116, 118, 100, 117),
+      bar(2, 117, 130, 125, 128),
+      bar(3, 128, 90, 80, 85),
+      bar(4, 85, 95, 84, 94),
+      bar(5, 94, 88, 70, 72),
+      bar(6, 72, 92, 86, 91),
+    ];
+    const hits = findSecondEntriesFrom(bars, [major("bull_trend", 0, 6)], undefined);
+    expect(hits.filter((hit) => hit.bull)).toEqual([]);
   });
 
   it("keeps entry target prices stable after the hit first appears", () => {

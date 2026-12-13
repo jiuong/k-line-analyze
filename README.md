@@ -139,7 +139,7 @@ Each analysis function forwards its own knobs to the classifier:
 | `measureWedge` | `--swing-span`, `--price-tolerance`; batch `minRewardRisk` drops a setup below that planned R |
 | `measureDoubleTopBottom` | `--swing-span`, `--price-tolerance`; batch `breakevenAtR` moves the stop to entry |
 
-`--price-tolerance` defaults to `0.25 ×` the average bar range; a smaller value requires tighter level matches (fewer candidates), a larger one accepts looser matches. `--major-swing-span` overrides `--swing-span` for second entry, and `--entry-swing-span` widens the hinge legs inside pullbacks (default 1). Passing a knob the chosen function does not read is an error, so a typo cannot silently do nothing. The same names are accepted per case in a batch (`tickSize`, `priceTolerance`, `entrySwingSpan`, `majorSwingSpan`), and the values actually used are echoed in the `fn_params` column/field (`tick=0.01; tol=0.4`) plus the structured `config` of the JSON report.
+`--price-tolerance` defaults to `0.25 ×` the average bar range; a smaller value requires tighter level matches (fewer candidates), a larger one accepts looser matches. `--major-swing-span` overrides `--swing-span` for second entry. `--entry-swing-span` (default 1) only places the protective leg P1; the entry count itself is by bars inside the major trend. Passing a knob the chosen function does not read is an error, so a typo cannot silently do nothing. The same names are accepted per case in a batch (`tickSize`, `priceTolerance`, `entrySwingSpan`, `majorSwingSpan`), and the values actually used are echoed in the `fn_params` column/field (`tick=0.01; tol=0.4`) plus the structured `config` of the JSON report.
 
 ### Output layout and `--append`
 

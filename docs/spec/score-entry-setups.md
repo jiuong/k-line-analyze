@@ -34,7 +34,7 @@ function scoreEntrySetups(
 
 `judges` 只给 `measureSecondEntry`。省略时挂上现在的 9 个：趋势线突破、极端回踩、反转信号、高潮、Second entry、趋势 K、信号 K、内包 K、十字星。传入的 id 按这个目录顺序取子集。空数组挂空名单，成交后不再改止损或仓位。其它函数带 `judges` 时，任务体返回 HTTP 400。
 
-`entryCount` 也只给 `measureSecondEntry`。省略等于 2，也就是回调窗里的第 2 次顺势突破。传入的值必须是大于等于 1 的整数。其它函数带了这个字段时，任务体返回 HTTP 400。主趋势 span 仍是 2，细腿 span 仍是 1。复盘和 judge 不读这个字段。
+`entryCount` 也只给 `measureSecondEntry`。省略等于 2，也就是自上次新极值归零后的第 2 次顺势突破。传入的值必须是大于等于 1 的整数。其它函数带了这个字段时，任务体返回 HTTP 400。主趋势 span 仍是 2。`entrySwingSpan` 仍是 1，只用来找止损腿 P1。复盘和 judge 不读这个字段。
 
 `minRewardRisk` 只给 `measureWedge`。计划盈利 / 风险低于它的候选不入场。`scaleOutAtR` 与 `scaleOutFraction` 只给 `measureFailedBreakout`：有利波动达到该 R 时按比例减仓，其余仓位仍看所选止盈；比例省略为 `0.5`。`breakevenAtR` 只给 `measureDoubleTopBottom`：达到该 R 后，下一根 K 起止损改到入场价。这三个字段页面任务体不读。
 
@@ -86,7 +86,7 @@ function scoreEntrySetups(
 
 ## 后台与页面
 
-`POST /api/score` 校验配置并返回 `{ id }`。计算在 `worker_threads` 里，避免堵住 `GET /api/bars`。`GET /api/score/:id` 返回 `running` / `done` / `error`、`total` 和已经算完的行。加载或计算抛错时，该行写下 `error`，任务立刻标成 `error`，后面的组合不再算。没有 K 线仍只记在该行，任务继续。Worker 退出时若还在 `running`，错误是「考核中断」。
+`POST /api/score` 校验配置并返回 `{ id }`。计算在 `worker_threads` 里，避免堵住 `GET /api/bars`。worker 入口先用 esbuild 打成单个 JavaScript 再启动：Node 22 能直接执行 `.ts` worker，但不会把其中的 `.js` 导入解析到 `.ts` 源文件。`GET /api/score/:id` 返回 `running` / `done` / `error`、`total` 和已经算完的行。加载或计算抛错时，该行写下 `error`，任务立刻标成 `error`，后面的组合不再算。没有 K 线仍只记在该行，任务继续。Worker 退出时若还在 `running`，错误是「考核中断」。
 
 每一行是品种 + 周期 + 时间段 + 分析函数，并带笔数、胜、负、持仓、未成交和三项比率。加载时在 `from` 之前多取 300 根作为结构（`SCORE_WARMUP_BARS`）。MT5 请求 5 秒无响应即中止；超时或连不上时，同品种同周期的缓存会拼到一起，拼完的两端能盖住这次加载窗口就截取后继续考核。
 

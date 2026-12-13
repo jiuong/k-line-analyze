@@ -19,22 +19,23 @@ export type SecondEntryHit = {
   depthRatio: number | null;
   /** P1 walked back from the original impulse start. */
   p1RolledBack: boolean;
-  /** Later adverse extreme held the previous one. `null` when `entryCount` is 1. */
+  /** Later pullback's adverse extreme held the previous one. `null` when `entryCount` is 1. */
   priorLegHeld: boolean | null;
-  /** With-trend hinges inside this pullback window. */
+  /** Bar-count breaks in this sequence, including this one. */
   windowHingeCount: number;
 };
 
 export type SecondEntryFromPartsOptions = {
   tickSize?: number;
   /**
-   * Which with-trend hinge to emit inside each pullback window.
+   * Which bar-counted pullback break to emit inside a major trend.
    * `1` is the first, `2` the second. Integer `>= 1`. Default `2`.
+   * A new trend extreme resets the count.
    */
   entryCount?: number;
   /**
-   * Swing span for pullback-window hinge legs.
-   * Default `1`. Majors are supplied by the caller (often coarser).
+   * Swing span for the leg that sets P1.
+   * Default `1`. Does not choose which break is entry number N.
    */
   entrySwingSpan?: number;
   /**
@@ -70,16 +71,13 @@ export function countedEntryShort(name: string): string | undefined {
 }
 
 /**
- * Pullback-window entries from major trends + swing legs.
- * Each with-trend impulse opens a pullback window until the next with-trend
- * leg that makes a strict new extreme (closed), or — for the last unfinished
- * impulse — an open window at series end. Adverse→with-trend hinges inside
- * that window are counted in order. Only hinge number `entryCount`
- * (default 2) is returned. Entry/Stop/Fib targets use bars through the
- * break bar only; callers measure outcomes on later bars separately.
- *
- * Legs use `entrySwingSpan` (default 1); `majors` come from the caller
- * (typically `classifySwingTrend` at span 2).
+ * Bar-counted entries inside each `bull_trend` / `bear_trend`.
+ * Consecutive bars that miss the prior bar's trend-side extreme are one
+ * pullback. The next bar that reaches that extreme plus `tick` adds one to
+ * the count. A strict new trend extreme resets the count after that bar is
+ * scored, so each two-legged pullback can emit its own H2 / L2. Swing legs
+ * only place P1. Entry / Stop / Fib use bars through the break bar; callers
+ * measure outcomes on later bars separately.
  */
 export function findSecondEntriesFrom(
   bars: readonly Bar[],
@@ -95,72 +93,22 @@ export function findSecondEntriesFrom(
   const entrySpan = resolveEntrySwingSpan(options);
   const tick = resolveTick(options?.tickSize);
   const legs = findSwingLegs(bars, entrySpan);
-  const majorSpans = majors
-    .filter((item) => item.name === "bull_trend" || item.name === "bear_trend")
-    .map((item) => ({
-      bull: item.name === "bull_trend",
+  const hits: SecondEntryHit[] = [];
+  const seen = new Set<string>();
+
+  for (const item of majors) {
+    if (item.name !== "bull_trend" && item.name !== "bear_trend") continue;
+    const bull = item.name === "bull_trend";
+    const span = {
+      bull,
       start: barIndexAt(bars, item.range.start, id),
       end: barIndexAt(bars, item.range.end ?? item.range.start, id),
-    }));
-  const hits: SecondEntryHit[] = [];
-
-  for (const bull of [true, false] as const) {
-    for (const window of pullbackWindows(legs, bull, entryCount)) {
-      const hinges = withTrendHinges(window.legs, bull);
-      const counted: Array<{
-        priorIndex: number;
-        breakIndex: number;
-        entryPrice: number;
-        adverseEnd: number;
-      }> = [];
-      for (const hinge of hinges) {
-        const hit = entryAtHinge(bars, hinge.withTrend, bull, tick);
-        if (hit) counted.push({ ...hit, adverseEnd: hinge.adverse.endPrice });
-      }
-      if (counted.length < entryCount) continue;
-      const chosen = counted[entryCount - 1]!;
-      // Impulse must sit on a matching major; break bar must still be inside that major.
-      const parent = majorSpans.find(
-        (major) =>
-          major.bull === bull &&
-          window.impulse.startIndex >= major.start &&
-          window.impulse.endIndex <= major.end,
-      );
-      if (!parent) continue;
-      if (chosen.breakIndex < parent.start || chosen.breakIndex > parent.end) continue;
-
-      const protective = resolveProtectiveImpulse(
-        bars,
-        legs,
-        window.impulse,
-        bull,
-        chosen.breakIndex,
-      );
-      const direction = bull ? "up" : "down";
-      const stop = stopBeyond(
-        protective.p1Price,
-        direction,
-        tick > 0 ? tick : undefined,
-      );
-      const stopOk = bull ? stop < chosen.entryPrice : stop > chosen.entryPrice;
-      if (!stopOk) continue;
-
-      const prior = bars[chosen.priorIndex]!;
-      hits.push({
-        bull,
-        priorIndex: chosen.priorIndex,
-        breakIndex: chosen.breakIndex,
-        entryPrice: chosen.entryPrice,
-        p1Index: protective.p1Index,
-        p1Price: protective.p1Price,
-        p2Index: protective.p2Index,
-        p2Price: protective.p2Price,
-        p3Price: bull ? prior.low : prior.high,
-        depthRatio: impulseDepthRatio(bars, window.impulse, chosen.breakIndex, bull),
-        p1RolledBack: protective.p1Index !== window.impulse.startIndex,
-        priorLegHeld: heldPriorLeg(bull, entryCount, counted),
-        windowHingeCount: hinges.length,
-      });
+    };
+    for (const hit of scanMajor(bars, legs, span, entryCount, tick)) {
+      const key = `${hit.bull}|${hit.breakIndex}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push(hit);
     }
   }
 
@@ -168,9 +116,10 @@ export function findSecondEntriesFrom(
   return hits;
 }
 
-type PullbackWindow = {
-  impulse: SwingLeg;
-  legs: SwingLeg[];
+type MajorSpan = {
+  bull: boolean;
+  start: number;
+  end: number;
 };
 
 type ProtectiveImpulse = {
@@ -231,11 +180,11 @@ function impulseDepthRatio(
 function heldPriorLeg(
   bull: boolean,
   entryCount: number,
-  counted: readonly { adverseEnd: number }[],
+  adverseEnds: readonly number[],
 ): boolean | null {
   if (entryCount < 2) return null;
-  const previous = counted[entryCount - 2]!.adverseEnd;
-  const current = counted[entryCount - 1]!.adverseEnd;
+  const previous = adverseEnds[entryCount - 2]!;
+  const current = adverseEnds[entryCount - 1]!;
   return bull ? current >= previous : current <= previous;
 }
 
@@ -278,67 +227,171 @@ function priorWithTrendLeg(
   return prior;
 }
 
-/**
- * After each with-trend impulse, collect following legs (including with-trend
- * hinges that do not yet make a new extreme — those stay in the same pullback):
- * - With-trend + strict new extreme → close window (incl. that resume leg);
- *   resume scanning with that leg as the next impulse. A closed window with at
- *   least `entryCount` hinges drops any earlier open candidate (starve-safe).
- * - No newer extreme through the end → remember as a candidate open window and
- *   continue at the next leg. Only the last unfinished candidate is emitted so
- *   an active right-edge pullback can fire without a later new extreme.
- */
-function pullbackWindows(
+function scanMajor(
+  bars: readonly Bar[],
+  legs: readonly SwingLeg[],
+  span: MajorSpan,
+  entryCount: number,
+  tick: number,
+): SecondEntryHit[] {
+  const last = Math.min(span.end, bars.length - 1);
+  if (span.start < 0 || span.start >= last) return [];
+  const bull = span.bull;
+  let count = 0;
+  let inPullback = false;
+  let extreme = bull ? bars[span.start]!.high : bars[span.start]!.low;
+  let extremeIndex = span.start;
+  let pullbackStart = span.start;
+  let snapExtreme = extreme;
+  let snapExtremeIndex = extremeIndex;
+  const adverseEnds: number[] = [];
+  const hits: SecondEntryHit[] = [];
+
+  for (let index = span.start + 1; index <= last; index += 1) {
+    const prior = bars[index - 1]!;
+    const current = bars[index]!;
+    const triggered = inPullback && breaksPrior(bull, current, prior, tick);
+    if (triggered) {
+      count += 1;
+      adverseEnds.push(sequenceAdverse(bars, pullbackStart, index - 1, bull));
+      if (count === entryCount) {
+        const hit = hitAtBreak(
+          bars,
+          legs,
+          span,
+          bull,
+          index,
+          snapExtreme,
+          snapExtremeIndex,
+          adverseEnds,
+          entryCount,
+          tick,
+        );
+        if (hit) hits.push(hit);
+      }
+      inPullback = false;
+    }
+    if (makesNewExtreme(bull, current, extreme)) {
+      extreme = bull ? current.high : current.low;
+      extremeIndex = index;
+      count = 0;
+      adverseEnds.length = 0;
+      inPullback = false;
+    } else if (!triggered) {
+      if (!inPullback) {
+        inPullback = true;
+        pullbackStart = index;
+        snapExtreme = extreme;
+        snapExtremeIndex = extremeIndex;
+      }
+    }
+  }
+  return hits;
+}
+
+function hitAtBreak(
+  bars: readonly Bar[],
+  legs: readonly SwingLeg[],
+  span: MajorSpan,
+  bull: boolean,
+  breakIndex: number,
+  snapExtreme: number,
+  snapExtremeIndex: number,
+  adverseEnds: readonly number[],
+  entryCount: number,
+  tick: number,
+): SecondEntryHit | undefined {
+  const priorIndex = breakIndex - 1;
+  const prior = bars[priorIndex]!;
+  const entryPrice = bull ? prior.high + tick : prior.low - tick;
+  const { impulse, originStart } = impulseToExtreme(
+    bars,
+    legs,
+    bull,
+    span.start,
+    snapExtremeIndex,
+    snapExtreme,
+  );
+  const protective = resolveProtectiveImpulse(bars, legs, impulse, bull, breakIndex);
+  const direction = bull ? "up" : "down";
+  const stop = stopBeyond(
+    protective.p1Price,
+    direction,
+    tick > 0 ? tick : undefined,
+  );
+  const stopOk = bull ? stop < entryPrice : stop > entryPrice;
+  if (!stopOk) return undefined;
+  return {
+    bull,
+    priorIndex,
+    breakIndex,
+    entryPrice,
+    p1Index: protective.p1Index,
+    p1Price: protective.p1Price,
+    p2Index: protective.p2Index,
+    p2Price: protective.p2Price,
+    p3Price: bull ? prior.low : prior.high,
+    depthRatio: impulseDepthRatio(bars, impulse, breakIndex, bull),
+    p1RolledBack: protective.p1Index !== originStart,
+    priorLegHeld: heldPriorLeg(bull, entryCount, adverseEnds),
+    windowHingeCount: entryCount,
+  };
+}
+
+function impulseToExtreme(
+  bars: readonly Bar[],
   legs: readonly SwingLeg[],
   bull: boolean,
-  entryCount: number,
-): PullbackWindow[] {
+  segmentStart: number,
+  extremeIndex: number,
+  extremePrice: number,
+): { impulse: SwingLeg; originStart: number } {
   const withDir: SwingLeg["direction"] = bull ? "bull" : "bear";
-  const windows: PullbackWindow[] = [];
-  let pendingOpen: PullbackWindow | undefined;
-  let index = 0;
-  while (index < legs.length) {
-    const leg = legs[index]!;
-    if (leg.direction !== withDir) {
-      index += 1;
-      continue;
-    }
-    const impulse = leg;
-    const impulseIndex = index;
-    const collected: SwingLeg[] = [];
-    let cursor = index + 1;
-    let closed = false;
-    while (cursor < legs.length) {
-      const next = legs[cursor]!;
-      collected.push(next);
-      if (next.direction === withDir) {
-        const newer = bull
-          ? next.endPrice > impulse.endPrice
-          : next.endPrice < impulse.endPrice;
-        if (newer) {
-          windows.push({ impulse, legs: collected });
-          if (withTrendHinges(collected, bull).length >= entryCount) {
-            pendingOpen = undefined;
-          }
-          // Resume from this leg as the next impulse (do not advance past it).
-          index = cursor;
-          closed = true;
-          break;
-        }
-      }
-      cursor += 1;
-    }
-    if (closed) continue;
-    // Unfinished pullback: keep only the latest candidate (starve-safe).
-    if (collected.length > 0) {
-      pendingOpen = { impulse, legs: collected };
-    }
-    index = impulseIndex + 1;
+  let leg: SwingLeg | undefined;
+  for (const item of legs) {
+    if (item.direction !== withDir) continue;
+    if (item.endIndex > extremeIndex) break;
+    leg = item;
   }
-  if (pendingOpen) {
-    windows.push(pendingOpen);
+  const originStart = leg?.startIndex ?? segmentStart;
+  const originPrice =
+    leg?.startPrice ??
+    (bull ? bars[segmentStart]!.low : bars[segmentStart]!.high);
+  return {
+    originStart,
+    impulse: {
+      direction: withDir,
+      startIndex: originStart,
+      endIndex: extremeIndex,
+      startPrice: originPrice,
+      endPrice: extremePrice,
+    },
+  };
+}
+
+function breaksPrior(bull: boolean, current: Bar, prior: Bar, tick: number): boolean {
+  return bull ? current.high >= prior.high + tick : current.low <= prior.low - tick;
+}
+
+function makesNewExtreme(bull: boolean, current: Bar, extreme: number): boolean {
+  return bull ? current.high > extreme : current.low < extreme;
+}
+
+function sequenceAdverse(
+  bars: readonly Bar[],
+  from: number,
+  to: number,
+  bull: boolean,
+): number {
+  let extreme = bull ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+  const last = Math.min(to, bars.length - 1);
+  for (let index = Math.max(0, from); index <= last; index += 1) {
+    const item = bars[index]!;
+    if (bull) {
+      if (item.low < extreme) extreme = item.low;
+    } else if (item.high > extreme) extreme = item.high;
   }
-  return windows;
+  return extreme;
 }
 
 function resolveEntryCount(options?: SecondEntryFromPartsOptions): number {
@@ -374,51 +427,3 @@ function resolveTick(tickSize: number | undefined): number {
   return tickSize;
 }
 
-function withTrendHinges(
-  legs: readonly SwingLeg[],
-  bull: boolean,
-): Array<{ adverse: SwingLeg; withTrend: SwingLeg }> {
-  const adverseDir: SwingLeg["direction"] = bull ? "bear" : "bull";
-  const withDir: SwingLeg["direction"] = bull ? "bull" : "bear";
-  const hinges: Array<{ adverse: SwingLeg; withTrend: SwingLeg }> = [];
-  for (let index = 0; index < legs.length - 1; index += 1) {
-    const left = legs[index]!;
-    const right = legs[index + 1]!;
-    if (left.direction === adverseDir && right.direction === withDir) {
-      hinges.push({ adverse: left, withTrend: right });
-    }
-  }
-  return hinges;
-}
-
-/** First with-trend adjacent break on the with-trend leg (uncapped; hinge-local). */
-function entryAtHinge(
-  bars: readonly Bar[],
-  withTrend: SwingLeg,
-  bull: boolean,
-  tick: number,
-): { priorIndex: number; breakIndex: number; entryPrice: number } | undefined {
-  const from = Math.max(withTrend.startIndex, 1);
-  const to = withTrend.endIndex;
-  for (let breakIndex = from; breakIndex <= to; breakIndex += 1) {
-    const priorIndex = breakIndex - 1;
-    const prior = bars[priorIndex]!;
-    const broke = bars[breakIndex]!;
-    if (bull) {
-      if (broke.high >= prior.high + tick) {
-        return {
-          priorIndex,
-          breakIndex,
-          entryPrice: prior.high + tick,
-        };
-      }
-    } else if (broke.low <= prior.low - tick) {
-      return {
-        priorIndex,
-        breakIndex,
-        entryPrice: prior.low - tick,
-      };
-    }
-  }
-  return undefined;
-}

@@ -43,15 +43,15 @@
 
 **原文：** *Trends* Ch.10 *Second Entries*；计数基础见 *Ranges* 前言 *Bar Counting Basics: High 1, High 2, Low 1, Low 2*，以及 *Ranges* Ch.17 *Bar Counting: High and Low 1, 2, 3, and 4 Patterns and ABC Corrections*（约 p.259）。
 
-**语境：** 主趋势回调内，逆势腿→顺势腿（或趋势恢复）转折处的顺势相邻突破。同一回调内第 1、2、3… 次为 H1/H2/H3…（空头 L1/L2/L3…）。例：多头 PB 中 W1/W3 空腿、W2 多腿 → W1→W2 为 H1，W3→新多头为 H2。原子函数按 `entryCount` 只输出该序号（默认 `high2` / `low2`）。
+**语境：** 主趋势内按 K 计数。连续几根没有突破前一根趋势侧极值的 K 是一次回调，再突破是第 1、2、3… 次（H1/H2/H3…，空头 L1/L2/L3…）。创出新高或新低后从 0 重计，所以每段两段式回调都可以再有一次 H2/L2。原子函数按 `entryCount` 只输出该序号（默认 `high2` / `low2`）。
 
-**粒度：** major / always-in 用较粗摆动（默认 `majorSwingSpan=2`）；回调窗内 H1/H2 腿用较细摆动（默认 `entrySwingSpan=1`）。
+**粒度：** major / always-in 用较粗摆动（默认 `majorSwingSpan=2`）。`entrySwingSpan`（默认 1）只用来找止损腿 P1，不决定第几次入场。
 
 **入场：** 转折邻域内 `K2` 突破 `K1` 同向极值（± tick）。触发价标在 K2；K2 极值作 `SignalBar`。
 
-**止损：** Fib 扩展锚点 P1 之外（`stopBeyond(P1)`）。若 entry 细腿冲刺起点已被该回调打穿，则 P1/Stop 回退到更早同向冲刺起点（P2 仍用原冲刺终点）。`measureSecondEntry` 直接采用原子 `Stop`。突破 K 须仍在冲刺所属同向 major 内；Stop 不在 Entry 反侧则不发单。
+**止损：** Fib 扩展锚点 P1 之外（`stopBeyond(P1)`）。P2 是这次回调开始时的运行极值。若推向该极值的顺势腿起点已被该回调打穿，则 P1/Stop 回退到更早同向冲刺起点。`measureSecondEntry` 直接采用原子 `Stop`。只在同向 `bull_trend` / `bear_trend` 内计数；Stop 不在 Entry 反侧则不发单。
 
-**止盈：** 回退后的 P1→原冲刺 P2，P3=K1 回调侧极值；`projectFibExtension` 得 TP1@1、TP2@1.272、TP3@1.414、TP4@1.618。目标定位只依据入场 K 及之前（开窗可在右缘发单，不必等入场后再创新高/低）。测量胜率只用 TP1，**是否达成**看入场后 K；图上标注 TP1–TP4，线段覆盖入场 K→离场 K。
+**止盈：** 回退后的 P1→这次回调开始时的运行极值 P2，P3=K1 回调侧极值；`projectFibExtension` 得 TP1@1、TP2@1.272、TP3@1.414、TP4@1.618。目标定位只依据入场 K 及之前。测量胜率只用 TP1，**是否达成**看入场后 K；图上标注 TP1–TP4，线段覆盖入场 K→离场 K。
 
 **实现：** [classify-second-entry.md](../spec/classify-second-entry.md)；[classify-swing-trend.md](../spec/classify-swing-trend.md) 仍只挂 `H2`/`L2`（不读 `entryCount`）；测量见 [measure-second-entry.md](../spec/measure-second-entry.md)。成交后默认意见组是 `secondEntryJudges`（破线、再测、反转、高潮、下一次同向 H2/L2、趋势 K、信号 K、内包、十字星）。Review 侧栏 `H/L` 数字把 `entryCount` 传给 classify 与 measure。
 
