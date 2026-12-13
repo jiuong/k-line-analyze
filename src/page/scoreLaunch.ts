@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
+import { bundleWorker } from "./bundleWorker.js";
 import { scoreJobTotal, type ScoreJobRequest, type ScoreRow } from "./scoreJob.js";
 
 export type ScoreJobStatus = "running" | "done" | "error" | "cancelled";
@@ -61,23 +62,30 @@ export function noteWorkerExit(job: ScoreJobState): void {
 /** Run the job off the request thread so `/api/bars` can still be served. */
 export function launchScoreWorker(request: ScoreJobRequest, job: ScoreJobState): void {
   job.total = scoreJobTotal(request);
-  const worker = new Worker(new URL("./scoreWorker.ts", import.meta.url), {
-    execArgv: ["--import", "tsx"],
-    workerData: request,
-  });
-  workers.set(job.id, worker);
-  worker.on("message", (message: ScoreWorkerMessage) => {
-    applyScoreWorkerMessage(job, message);
-  });
-  worker.on("error", (err) => {
-    if (job.status === "cancelled") return;
-    job.status = "error";
-    job.error = err instanceof Error ? err.message : String(err);
-  });
-  worker.on("exit", () => {
-    workers.delete(job.id);
-    noteWorkerExit(job);
-  });
+  const entry = new URL("./scoreWorker.ts", import.meta.url);
+  void bundleWorker(entry, "score-worker-")
+    .then((url) => {
+      if (job.status !== "running" || !jobs.has(job.id)) return;
+      const worker = new Worker(url, { execArgv: [], workerData: request });
+      workers.set(job.id, worker);
+      worker.on("message", (message: ScoreWorkerMessage) => {
+        applyScoreWorkerMessage(job, message);
+      });
+      worker.on("error", (err) => {
+        if (job.status === "cancelled") return;
+        job.status = "error";
+        job.error = err instanceof Error ? err.message : String(err);
+      });
+      worker.on("exit", () => {
+        workers.delete(job.id);
+        noteWorkerExit(job);
+      });
+    })
+    .catch((err: unknown) => {
+      if (job.status !== "running" || !jobs.has(job.id)) return;
+      job.status = "error";
+      job.error = err instanceof Error ? err.message : String(err);
+    });
 }
 
 /** Stop a running job. A finished job is left as it is. */

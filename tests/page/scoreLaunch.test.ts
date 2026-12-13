@@ -4,6 +4,8 @@ import {
   cancelScoreJob,
   clearScoreJobs,
   createScoreJob,
+  getScoreJob,
+  launchScoreWorker,
   noteWorkerExit,
 } from "../../src/page/scoreLaunch.js";
 
@@ -45,3 +47,36 @@ describe("cancelScoreJob", () => {
     expect(job.error).toBe("考核中断");
   });
 });
+
+describe("launchScoreWorker", () => {
+  it("loads the TypeScript worker and finishes an empty job", async () => {
+    clearScoreJobs();
+    const job = createScoreJob();
+    launchScoreWorker(
+      {
+        symbols: [],
+        timeframes: [],
+        ranges: [],
+        functions: [],
+        overlap: { partial: false, nested: false, outer: false },
+      },
+      job,
+    );
+    const settled = await waitForScoreJob(job.id);
+    expect(settled.status).toBe("done");
+    expect(settled.error).toBeUndefined();
+    expect(settled.rows).toEqual([]);
+  }, 20_000);
+});
+
+async function waitForScoreJob(id: string) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const job = getScoreJob(id);
+    if (!job) throw new Error("score job disappeared");
+    if (job.status !== "running") return job;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const job = getScoreJob(id);
+  throw new Error(job?.error ?? "score worker did not finish");
+}

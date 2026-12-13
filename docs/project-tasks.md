@@ -298,8 +298,9 @@ No Linear parent — Linear MCP was unauthenticated. Each entry function is repl
 | score-set-progress | Show each score set's detect, filter, and settle step | done | Optional `onProgress` on `scoreEntrySetups`. CLI rewrites a TTY line and keeps one redirected line per step. Linear unavailable |
 | score-batch-measures | Batch cases for the five non-second-entry measure functions | done | `scripts/batch_score_measures.json`. XAUUSD M5 and H1, same window as the Second entry batch. Failed breakout is TP1 only. Each case sets `trades: true`. Failed breakout scales out half at 1R, wedge requires planned R of at least 1, double top/bottom moves the stop to entry after 0.5R. Linear unavailable |
 | score-batch-parallel | Run batch judge sets across CPU cores | done | `scripts/score-pool.ts`. `--jobs` defaults to the CPU count. `--jobs 1` stays sequential. One load per symbol/timeframe/window. Result order follows the JSON. The score page stays single-worker. Linear unavailable |
+| score-page-worker | Bundle the score-page worker so Node 22 can load it | done | Same `.js` import failure as the monitor review worker. `POST /api/score` bundles `scoreWorker.ts` before starting the thread. Linear unavailable |
 
-Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges` → `score-quarter-minutes` → `score-history` → `score-cancel` → `score-market-tape` → `score-set-progress` → `score-batch-measures` → `score-batch-parallel`.
+Order: `spec-score-entry-setups` → `export-setup-candidates` → `impl-score-entry-setups` → `api-score-job` → `ui-score-page` → `ui-score-judges` → `score-progress` → `score-net-pnl` → `score-entry-count` → `score-pin-rows` → `score-remember-ranges` → `score-quarter-minutes` → `score-history` → `score-cancel` → `score-market-tape` → `score-set-progress` → `score-batch-measures` → `score-batch-parallel` → `score-page-worker`.
 
 ## Parent: Judge 封装
 
@@ -351,6 +352,7 @@ No Linear parent for the original page. Later server work is [JIU-333](https://l
 | monitor-session-bars | Keep session bars and scan only when closed inputs change | done | [JIU-333](https://linear.app/jiuong/issue/JIU-333). Append-only buffer, worker `runReview`, journal backfill. Close-priced judges stay on that scan |
 | mt5-server-clock | Store MT5 bar times as real UTC | done | [JIU-334](https://linear.app/jiuong/issue/JIU-334) tracks it here; code is in `D:/code/services/mt5`. Tip uses `copy_rates_from_pos`. Offset is the nearest whole hour of tick time minus `time.time()`. Chart labels stay Beijing time |
 | monitor-server-push | Pull and analyze in the dev server, push snapshots | done | [JIU-335](https://linear.app/jiuong/issue/JIU-335). One session. Hide or close does not stop it. Stop or server exit does |
+| monitor-review-worker | Bundle the review worker so Node 22 can load it | done | `--import tsx` does not map `.js` imports to `.ts` inside worker threads on Node 22.19. First scan bundles `monitorReviewWorker.ts` and runs that file. Linear unavailable |
 
 Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
 

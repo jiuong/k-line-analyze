@@ -1,5 +1,5 @@
 import { parentPort } from "node:worker_threads";
-import { reviewClosedBars, type MonitorReviewRequest } from "./monitorReview.js";
+import { reviewClosedBars, type MonitorReviewRequest } from "./monitorReviewScan.js";
 
 parentPort?.on("message", (message: MonitorReviewRequest) => {
   try {
