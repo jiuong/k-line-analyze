@@ -1,0 +1,54 @@
+[
+  {
+    "label": "M5 explicit judgeSets",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2025-11-28T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureSecondEntry",
+    "target": "TP1",
+    "entryCount": 1,
+    "judgeSets": [
+      []
+    ]
+  },
+  {
+    "label": "M5 explicit judgeSets",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2025-11-28T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureSecondEntry",
+    "target": "TP2",
+    "entryCount": 1,
+    "judgeSets": [
+      []
+    ]
+  },
+  {
+    "label": "M5 explicit judgeSets",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2025-11-28T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureSecondEntry",
+    "target": "TP1",
+    "entryCount": 2,
+    "judgeSets": [
+      []
+    ]
+  },
+  {
+    "label": "M5 explicit judgeSets",
+    "symbol": "XAUUSD",
+    "timeframe": "M5",
+    "from": "2025-11-28T06:00",
+    "to": "2026-11-28T05:00",
+    "function": "measureSecondEntry",
+    "target": "TP2",
+    "entryCount": 2,
+    "judgeSets": [
+      []
+    ]
+  }
+]

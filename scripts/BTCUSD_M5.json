@@ -1,0 +1,66 @@
+[
+  {
+    "label": "BTCUSD M5 explicit judgeSets",
+    "symbol": "BTCUSD",
+    "timeframe": "M5",
+    "from": "2026-05-28T00:00",
+    "to": "2026-11-28T00:00",
+    "function": "measureSecondEntry",
+    "target": "TP1",
+    "entryCount": 1,
+    "judgeSets": [
+      [],
+      ["judgeExtremeRetest"],
+      ["judgeClimax"],
+      ["judgeExtremeRetest", "judgeClimax"]
+    ]
+  },
+  {
+    "label": "BTCUSD M5 explicit judgeSets",
+    "symbol": "BTCUSD",
+    "timeframe": "M5",
+    "from": "2026-05-28T00:00",
+    "to": "2026-11-28T00:00",
+    "function": "measureSecondEntry",
+    "target": "TP2",
+    "entryCount": 1,
+    "judgeSets": [
+      [],
+      ["judgeExtremeRetest"],
+      ["judgeClimax"],
+      ["judgeExtremeRetest", "judgeClimax"]
+    ]
+  },
+  {
+    "label": "BTCUSD M5 explicit judgeSets",
+    "symbol": "BTCUSD",
+    "timeframe": "M5",
+    "from": "2026-05-28T00:00",
+    "to": "2026-11-28T00:00",
+    "function": "measureSecondEntry",
+    "target": "TP1",
+    "entryCount": 2,
+    "judgeSets": [
+      [],
+      ["judgeExtremeRetest"],
+      ["judgeClimax"],
+      ["judgeExtremeRetest", "judgeClimax"]
+    ]
+  },
+  {
+    "label": "BTCUSD M5 explicit judgeSets",
+    "symbol": "BTCUSD",
+    "timeframe": "M5",
+    "from": "2026-05-28T00:00",
+    "to": "2026-11-28T00:00",
+    "function": "measureSecondEntry",
+    "target": "TP2",
+    "entryCount": 2,
+    "judgeSets": [
+      [],
+      ["judgeExtremeRetest"],
+      ["judgeClimax"],
+      ["judgeExtremeRetest", "judgeClimax"]
+    ]
+  }
+]
