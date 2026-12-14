@@ -4,6 +4,7 @@ import {
   createAnalysisRenderer,
   displayMarkText,
   drawAnalysisOverlay,
+  drawSessionMarks,
   drawSetupReports,
   setupOverlayMarks,
   type OverlayCoords,
@@ -76,6 +77,35 @@ function fakeCtx() {
     textAlign: "left" as CanvasTextAlign,
   };
 }
+
+describe("drawSessionMarks", () => {
+  it("draws a vertical line and the start label", () => {
+    const ctx = fakeCtx();
+    const seen: string[] = [];
+    drawSessionMarks(
+      ctx,
+      {
+        ...coords(),
+        timeToX(time: string) {
+          seen.push(time);
+          return 40;
+        },
+      },
+      [{ time: "2024-01-01T00:00:00Z", label: "2024-01-01 08:00" }],
+    );
+    expect(seen).toEqual(["2024-01-01T08:00:00+08:00"]);
+    expect(ctx.moveTo).toHaveBeenCalledWith(40, 0);
+    expect(ctx.lineTo).toHaveBeenCalledWith(40, 100);
+    expect(ctx.fillText).toHaveBeenCalledWith("2024-01-01 08:00", 44, 14);
+  });
+
+  it("draws nothing when the session has no mark", () => {
+    const ctx = fakeCtx();
+    drawSessionMarks(ctx, coords(), []);
+    expect(ctx.fillText).not.toHaveBeenCalled();
+    expect(ctx.moveTo).not.toHaveBeenCalled();
+  });
+});
 
 describe("collectLevelMarks", () => {
   it("maps each level 1:1 with East-8 bar-open time", () => {

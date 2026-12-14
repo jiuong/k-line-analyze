@@ -3,30 +3,28 @@ import { sendJson } from "./sendJson.js";
 import {
   MonitorJournalError,
   assertMonitorName,
-  deleteMonitorTrade,
   parseMonitorBody,
 } from "./monitorJournal.js";
 import {
-  createLiveMonitorRunner,
   parseMonitorDelete,
-  parseMonitorOptions,
+  parseMonitorPatch,
   parseMonitorSession,
+  parseMonitorSessionId,
   sessionErrorStatus,
-  type MonitorRunner,
-  type MonitorSnapshot,
 } from "./monitorRunner.js";
+import { createLiveMonitorHub, type MonitorSessionHub } from "./monitorSessions.js";
 import { readMonitorJournal, writeMonitorJournal } from "./monitorStore.js";
 
 export type MonitorHttpOptions = {
   storeRoot?: string;
-  runner?: MonitorRunner;
+  hub?: MonitorSessionHub;
 };
 
-let sharedRunner: MonitorRunner | undefined;
+let sharedHub: MonitorSessionHub | undefined;
 
-function liveRunner(storeRoot?: string): MonitorRunner {
-  if (!sharedRunner) sharedRunner = createLiveMonitorRunner(storeRoot);
-  return sharedRunner;
+function liveHub(storeRoot?: string): MonitorSessionHub {
+  if (!sharedHub) sharedHub = createLiveMonitorHub(storeRoot);
+  return sharedHub;
 }
 
 function httpOptions(storeRootOrOptions?: string | MonitorHttpOptions): MonitorHttpOptions {
@@ -43,11 +41,19 @@ export async function handleMonitorHttp(
 ): Promise<boolean> {
   const options = httpOptions(storeRootOrOptions);
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
-  if (url.pathname === "/api/monitor/stream") {
-    return streamMonitor(req, res, options.runner ?? liveRunner(options.storeRoot));
-  }
-  if (url.pathname === "/api/monitor/session" || url.pathname === "/api/monitor/session/delete") {
-    return handleSession(req, res, url.pathname, options.runner ?? liveRunner(options.storeRoot), options.storeRoot);
+  const sessionPath =
+    url.pathname === "/api/monitor/stream" ||
+    url.pathname === "/api/monitor/sessions" ||
+    url.pathname.startsWith("/api/monitor/sessions/") ||
+    url.pathname === "/api/monitor/session" ||
+    url.pathname === "/api/monitor/session/delete";
+  if (sessionPath) {
+    const hub = options.hub ?? liveHub(options.storeRoot);
+    if (url.pathname === "/api/monitor/stream") return streamMonitor(req, res, hub);
+    if (url.pathname === "/api/monitor/sessions" || url.pathname.startsWith("/api/monitor/sessions/")) {
+      return handleSessionRead(req, res, url.pathname, hub);
+    }
+    return handleSession(req, res, url, hub);
   }
   if (url.pathname !== "/api/monitor/journal") return false;
   const storeRoot = options.storeRoot;
@@ -82,7 +88,7 @@ export async function handleMonitorHttp(
   }
 }
 
-function streamMonitor(req: IncomingMessage, res: ServerResponse, runner: MonitorRunner): boolean {
+function streamMonitor(req: IncomingMessage, res: ServerResponse, hub: MonitorSessionHub): boolean {
   if (req.method !== "GET") {
     sendJson(res, 405, { error: "method not allowed" });
     return true;
@@ -92,11 +98,11 @@ function streamMonitor(req: IncomingMessage, res: ServerResponse, runner: Monito
     "cache-control": "no-cache",
     connection: "keep-alive",
   });
-  const send = (snapshot: MonitorSnapshot) => {
-    res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
+  const send = () => {
+    res.write(`data: ${JSON.stringify(hub.snapshot())}\n\n`);
   };
-  send(runner.snapshot());
-  const unsubscribe = runner.subscribe(send);
+  send();
+  const unsubscribe = hub.subscribe(send);
   const ping = setInterval(() => {
     res.write(`: ping\n\n`);
   }, 15_000);
@@ -109,44 +115,67 @@ function streamMonitor(req: IncomingMessage, res: ServerResponse, runner: Monito
   return true;
 }
 
-async function handleSession(
+function handleSessionRead(
   req: IncomingMessage,
   res: ServerResponse,
   pathname: string,
-  runner: MonitorRunner,
-  storeRoot?: string,
+  hub: MonitorSessionHub,
+): boolean {
+  if (req.method !== "GET") {
+    sendJson(res, 405, { error: "method not allowed" });
+    return true;
+  }
+  try {
+    if (pathname === "/api/monitor/sessions") {
+      sendJson(res, 200, { sessions: hub.list() });
+      return true;
+    }
+    const id = parseMonitorSessionId(decodeURIComponent(pathname.slice("/api/monitor/sessions/".length)));
+    const detail = hub.detail(id);
+    if (!detail) {
+      sendJson(res, 404, { error: "session was not found" });
+      return true;
+    }
+    sendJson(res, 200, detail);
+    return true;
+  } catch (err) {
+    const parsed = sessionErrorStatus(err);
+    sendJson(res, parsed.status, { error: parsed.message });
+    return true;
+  }
+}
+
+async function handleSession(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  hub: MonitorSessionHub,
 ): Promise<boolean> {
   try {
-    if (pathname === "/api/monitor/session/delete") {
+    if (url.pathname === "/api/monitor/session/delete") {
       if (req.method !== "POST") {
         sendJson(res, 405, { error: "method not allowed" });
         return true;
       }
       const body = parseMonitorDelete(parseJson(await readBody(req)));
-      const current = runner.snapshot();
-      if (current.running && current.symbol === body.symbol && current.timeframe === body.timeframe) {
-        await runner.deleteTrade(body.key);
-      } else {
-        const journal = await readMonitorJournal(body.symbol, body.timeframe, storeRoot);
-        await writeMonitorJournal(deleteMonitorTrade(journal, body.key), storeRoot);
-      }
+      await hub.deleteTrade(body.id, body.key);
       sendJson(res, 200, { ok: true });
       return true;
     }
     if (req.method === "POST") {
       const session = parseMonitorSession(parseJson(await readBody(req)));
-      await runner.start(session);
-      sendJson(res, 200, { running: true });
+      sendJson(res, 200, await hub.start(session));
       return true;
     }
     if (req.method === "PATCH") {
-      const next = parseMonitorOptions(parseJson(await readBody(req)));
-      runner.update(next.measureIds, next.options);
+      const next = parseMonitorPatch(parseJson(await readBody(req)));
+      hub.update(next.id, next.measureIds, next.options);
       sendJson(res, 200, { running: true });
       return true;
     }
     if (req.method === "DELETE") {
-      runner.stop();
+      const id = parseMonitorSessionId(url.searchParams.get("id"));
+      await hub.stop(id);
       sendJson(res, 200, { running: false });
       return true;
     }

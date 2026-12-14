@@ -1,15 +1,29 @@
 import { describe, expect, it } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
+  applyMonitorScans,
+  assertSessionName,
+  createMonitorSession,
+  formatSessionStart,
+  parseMonitorSessionFile,
   deleteMonitorTrade,
   emptyMonitorJournal,
   journalToReports,
   mergeMonitorJournal,
+  monitorCashPnl,
   monitorRows,
   monitorSummary,
   monitorTradeKey,
   parseMonitorBody,
+  positionSizeForRisk,
+  pushMonitorEpoch,
+  sessionEquity,
   MonitorJournalError,
+  type MonitorSessionFile,
 } from "../../src/page/monitorJournal.js";
+import { writeMonitorSession } from "../../src/page/monitorStore.js";
 import type { SetupReport, SetupTrade } from "../../src/utils/setupMeasure.js";
 
 function trade(partial: Partial<SetupTrade> & Pick<SetupTrade, "basis" | "outcome" | "signalTime">): SetupTrade {
@@ -202,3 +216,201 @@ describe("parseMonitorBody", () => {
     expect(() => parseMonitorBody({ trades: {} }, "XAUUSD", "M5")).toThrow(MonitorJournalError);
   });
 });
+
+describe("session risk", () => {
+  it("sizes the stop so the cash loss equals equity times the ratio", () => {
+    const session = sampleSession();
+    const size = positionSizeForRisk(sessionEquity(session), session.maxRiskRatio, 2);
+    expect(size).toBe(50);
+    const loss = monitorCashPnl({
+      key: "k",
+      functionId: "measureSecondEntry",
+      positionSize: size ?? undefined,
+      trade: trade({ basis: "high1", outcome: "loss", signalTime: inside, risk: 2 }),
+    });
+    expect(loss).toBe(-100);
+  });
+
+  it("shrinks the next size after a closed loss", () => {
+    const session = sampleSession();
+    const first = acceptSized(session, "high1", "loss", inside);
+    const next = positionSizeForRisk(sessionEquity(first), first.maxRiskRatio, 2);
+    expect(next).toBe(49.5);
+  });
+
+  it("keeps an open trade on its own judges and records the new signal once", () => {
+    const session = sampleSession();
+    const open = trade({
+      basis: "high1",
+      outcome: "open",
+      signalTime: inside,
+      activeStop: 8,
+    });
+    const held = {
+      key: monitorTradeKey("measureSecondEntry", open),
+      functionId: "measureSecondEntry",
+      judges: ["judgeDoji" as const],
+      options: { judges: ["judgeDoji" as const] },
+      positionSize: 50,
+      trade: open,
+    };
+    session.trades = [held];
+    const moved = trade({
+      basis: "high1",
+      outcome: "open",
+      signalTime: inside,
+      activeStop: 9,
+    });
+    const frozenStop = trade({
+      basis: "high1",
+      outcome: "open",
+      signalTime: inside,
+      activeStop: 8.5,
+    });
+    const created = trade({
+      basis: "high2",
+      outcome: "win",
+      signalTime: "2024-01-03T00:00:00Z",
+      exit: { time: "2024-01-03T00:05:00Z", price: 14 },
+    });
+    const next = applyMonitorScans(session, {
+      currentFrom: "2024-01-03T00:00:00Z",
+      current: {
+        measureIds: ["measureSecondEntry"],
+        options: { judges: ["judgeClimax"] },
+        reports: [report("measureSecondEntry", [moved, created])],
+      },
+      frozen: [
+        {
+          measureIds: ["measureSecondEntry"],
+          options: { judges: ["judgeDoji"] },
+          reports: [report("measureSecondEntry", [frozenStop])],
+        },
+      ],
+    });
+    expect(next.trades.find((row) => row.trade.basis === "high1")?.trade.activeStop).toBe(8.5);
+    const added = next.trades.find((row) => row.trade.basis === "high2");
+    expect(added?.judges).toEqual(["judgeClimax"]);
+    expect(added?.positionSize).toBe(50);
+    expect(next.events.filter((event) => event.kind === "entry")).toHaveLength(1);
+    expect(next.events.filter((event) => event.kind === "exit")).toHaveLength(1);
+    const again = applyMonitorScans(next, {
+      currentFrom: "2024-01-03T00:00:00Z",
+      current: {
+        measureIds: ["measureSecondEntry"],
+        options: { judges: ["judgeClimax"] },
+        reports: [report("measureSecondEntry", [moved, created])],
+      },
+      frozen: [
+        {
+          measureIds: ["measureSecondEntry"],
+          options: { judges: ["judgeDoji"] },
+          reports: [report("measureSecondEntry", [frozenStop])],
+        },
+      ],
+    });
+    expect(again.events.filter((event) => event.kind === "entry" || event.kind === "exit")).toHaveLength(2);
+  });
+
+  it("ignores a signal before the detection bar and keeps a vanished one", () => {
+    const session = sampleSession();
+    const pending = trade({ basis: "high1", outcome: "unfilled", signalTime: inside });
+    session.trades = [
+      {
+        key: monitorTradeKey("measureSecondEntry", pending),
+        functionId: "measureSecondEntry",
+        judges: [],
+        options: {},
+        trade: pending,
+      },
+    ];
+    const next = applyMonitorScans(session, {
+      currentFrom: session.detectFrom,
+      current: {
+        measureIds: ["measureSecondEntry"],
+        options: {},
+        reports: [report("measureSecondEntry", [trade({ basis: "high2", outcome: "open", signalTime: early })])],
+      },
+      frozen: [],
+    });
+    expect(next.trades.map((row) => row.trade.basis)).toEqual(["high1"]);
+  });
+
+  it("replaces the judge list on the same bar", () => {
+    const session = pushMonitorEpoch(
+      sampleSession(),
+      "2024-01-03T00:00:00Z",
+      ["measureSecondEntry"],
+      { judges: ["judgeDoji"] },
+      "2024-01-03T00:00:00Z",
+    );
+    const replaced = pushMonitorEpoch(
+      session,
+      "2024-01-03T00:00:00Z",
+      ["measureSecondEntry"],
+      { judges: ["judgeClimax"] },
+      "2024-01-03T00:00:00Z",
+    );
+    expect(replaced.epochs).toHaveLength(2);
+    expect(replaced.epochs[1]?.options.judges).toEqual(["judgeClimax"]);
+    expect(replaced.events.filter((event) => event.kind === "judges")).toHaveLength(1);
+  });
+
+  it("writes the session file under sessions/", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "monitor-session-"));
+    try {
+      const file = await writeMonitorSession(sampleSession(), root);
+      const saved = JSON.parse(await readFile(file, "utf8")) as MonitorSessionFile;
+      expect(saved.id).toBe("session-1");
+      expect(file.endsWith(`${path.sep}sessions${path.sep}session-1.json`)).toBe(true);
+      expect(saved.name).toBe("gold");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a session file that has no name as its id", () => {
+    const { name: _name, ...legacy } = sampleSession();
+    expect(parseMonitorSessionFile(legacy).name).toBe("session-1");
+  });
+
+  it("formats the start in East-8 to the minute", () => {
+    expect(formatSessionStart("2024-01-01T00:15:00Z")).toBe("2024-01-01 08:15");
+  });
+
+  it("rejects a blank session name", () => {
+    expect(() => assertSessionName("  ")).toThrow(MonitorJournalError);
+  });
+});
+
+function sampleSession(): MonitorSessionFile {
+  return createMonitorSession({
+    id: "session-1",
+    name: "gold",
+    startedAt: early,
+    symbol: "XAUUSD",
+    timeframe: "M5",
+    startingCapital: 10_000,
+    maxRiskRatio: 0.01,
+    detectFrom: inside,
+    measureIds: ["measureSecondEntry"],
+    options: { judges: ["judgeDoji"] },
+  });
+}
+
+function acceptSized(
+  session: MonitorSessionFile,
+  basis: string,
+  outcome: "win" | "loss",
+  signalTime: string,
+): MonitorSessionFile {
+  return applyMonitorScans(session, {
+    currentFrom: session.detectFrom,
+    current: {
+      measureIds: ["measureSecondEntry"],
+      options: { judges: ["judgeDoji"] },
+      reports: [report("measureSecondEntry", [trade({ basis, outcome, signalTime, risk: 2 })])],
+    },
+    frozen: [],
+  });
+}

@@ -1,24 +1,61 @@
 # live-monitor
 
-Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`.
+Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`.
 
-页面：[`web/monitor.html`](../../web/monitor.html)。纸面监控，不下单。拉取和分析在开发服务进程里。页面隐藏或关闭后，这一路仍继续，直到点「停止」或开发服务退出。
+页面：[`web/monitor.html`](../../web/monitor.html)。纸面监控，不下单。拉取和分析在开发服务进程里。可以同时跑多路命名会话。页面隐藏或关闭后，进行中的会话仍继续，直到点「停止」或开发服务退出。退出后这些会话标成已停止，下次启动不自动恢复轮询。
 
 ## 行为
 
 1. 只监控一个品种、一个周期。形态是评分目录里的 6 个 `measure*`。勾选 Second entry 后可以选次数 1、2、3（默认 2，即 H2/L2）、止盈 `TP1` / `TP2` / `TP3`（默认 `TP1`），并勾选 judge，目录与评分页相同。次数只传给 Second entry 的分类和测量。止盈只作为该函数的胜率目标。空名单成交后不再改止损或仓位。省略 `judges` 时，复盘页的 Second entry 仍用默认 9 个。勾选 Failed breakout 后同样可选 `TP1` / `TP2` / `TP3`，默认 `TP1`。其它 measure 不挂 judge，也没有止盈档。省略止盈时这两个函数仍用 `TP1`。
-2. 开发服务大约每 5 秒拉最新 500 根（`refresh`）。会话内的 K 线只追加：新时间补上，同一时间用新的 OHLC，左端不裁。开始时若日志里有早于这 500 根的交易，再按 `from` 补到最早的 `range.start`（空则用 `signalTime`）。
-3. 整次 `runReview` 只在已收盘序列变化，或形态、次数、judge、止盈变化时跑，放在开发服务的 worker 线程里。线程入口先用 esbuild 打成单个 JavaScript 再启动：Node 22 能直接执行 `.ts` worker，但不会把其中的 `.js` 导入解析到 `.ts` 源文件。未收盘的那一次只把正在形成的 K 线放进快照，不重扫、不写日志。`judgeDoji` 和 `judgeClimax` 只按收盘价行动，也只在这次收盘扫描里跑。未收盘 K 线不进入入场和离场。
-4. 服务用 `GET /api/monitor/stream` 推送当前快照：会话 K 线、日志和状态。页面只负责画。重新打开页面会接上仍在跑的那一路。第一次 `setBars` 适配视口。之后 `setBars(bars, timeframe, { fit: false })` 只换 K 线，不再 `setTimeViewport`，也不重算槽宽。
+2. 开始时要有名称（去空白后 1–32 字，库里已有会话含已停止的不能重名），并生成 session id。会话、交易明细和交易汇总写入 `testdata/monitor/monitor.db`（`node:sqlite`）。记下开始时间、品种、周期、起始资金、单笔最大风险比例、检测起点。检测起点是包含「现在」的那根 K 的开盘时间。先取它之前的 500 根作背景，之后大约每 5 秒拉最新 500 根（`refresh`）并只追加：新时间补上，同一时间用新的 OHLC，左端不裁。`signalTime` 早于检测起点的信号不入账。每一路各自做这件事。不再写 `sessions/<id>.json`。
+3. 整次 `runReview` 只在已收盘序列变化，或形态、次数、judge、止盈变化时跑，放在开发服务的 worker 线程里。线程入口先用 esbuild 打成单个 JavaScript 再启动：Node 22 能直接执行 `.ts` worker，但不会把其中的 `.js` 导入解析到 `.ts` 源文件。未收盘的那一次只把正在形成的 K 线放进快照，不重扫、不写日志。`judgeDoji` 和 `judgeClimax` 只按收盘价行动，也只在这次收盘扫描里跑。未收盘 K 线不进入入场和离场。背景 K 仍交给复盘，用来形成结构。
+4. 服务用 `GET /api/monitor/stream` 推送 `{ sessions }`，只含仍在跑的快照：会话 K 线、日志和状态。页面只负责画。重新打开页面会接上仍在跑的会话。第一次 `setBars` 适配视口。之后 `setBars(bars, timeframe, { fit: false })` 只换 K 线，不再 `setTimeViewport`，也不重算槽宽。切换会话时换这一路的开始竖线、交易标注和交易表。
 5. 图上线段用 `activeStop` / `activeTarget`。`targets` 仍画出；`activeTarget` 不在这些价上时再加一条 `Target`。已结束交易加一个 `Exit` 点。横向仍是 `trade.range`。监控页在画之前把进行中交易的右端延到最后一根已收盘 K 线，不写回文件。
 6. 复盘页共用这层绘制，因此也会画出离场点，止损止盈跟着 judge 之后的价。
 7. 拉 K 线或写日志失败时保留上一屏和内存中的记录，只改状态文字。扫描失败同样保留上一屏。
+
+## 会话
+
+`POST /api/monitor/session` 还要 `name`、`startingCapital`（大于 0）和 `maxRiskPercent`（大于 0 且不超过 100）。库里存比例 `maxRiskPercent / 100`。开始新增一路，不停止其它路。返回 `{ id, name, running: true }`。
+
+权益 = 起始资金 + 已平仓现金盈亏。成交时冻结 `positionSize = 权益 × 比例 / 价格风险`。打到入场止损时，这一份仓位的亏损等于当时权益乘以比例。扫描内部仍是单位仓位 1，现金盈亏再乘 `positionSize`。judge 加仓的 1 份因此等于再加一份同样的 `positionSize`，止损亏损可以超过一笔上限。权益不大于 0，或价格风险不大于 0，则不新开。同时持仓的新单各自按当时权益计算。价格每变动 1，盈亏按 1 个账户货币单位计。
+
+每笔成交写一条 `entry` 事件，平仓写一条 `exit` 事件，都带 `functionId` 和该笔入场时的 judge。已平仓记录不再改写。扫描里消失的信号也不删除。
+
+judge、次数和止盈在开始前可以随时改。开始后写入 epoch，只从当前这根 K 的开盘时间起作用于新信号，并且只改当前选中、仍在跑的那一路。进行中的单继续用它入场时的选项复盘到离场。同一根未收盘 K 上连续修改只保留最后一次。服务退出仍停止轮询。会话列表留在数据库里，包含已停止的会话。
+
+`GET /api/monitor/sessions` 返回列表和已存汇总。`GET /api/monitor/sessions/:id` 返回明细、汇总、开始时间和 `lastBarTime`。已停止的会话不把 K 线入库；选中时用 `detectFrom` 前 500 根到 `lastBarTime` 再拉一次。拉不到时仍显示交易表和总览，不画新标注。`PATCH`、`DELETE /api/monitor/session?id=`、`POST /api/monitor/session/delete` 都带会话 id。
+
+页面仍是一块图、一张表。会话列表浮在图表右侧，可展开和收起，不改变图和表的布局。总览写出名称、东八区开始时间（到分钟）、权益，以及单数、平均胜率、平均盈亏比和总盈亏。K 线在 `detectFrom` 画一条竖线，文字是同一开始时间。
 
 ## 日志
 
 身份：`functionId|basis|signalTime|direction`。
 
-文件：`testdata/monitor/<symbol>_<timeframe>.json`（gitignore）。形状：
+进行中的会话在 `testdata/monitor/monitor.db`（gitignore）。`GET/PUT /api/monitor/journal` 仍读写 `testdata/monitor/<symbol>_<timeframe>.json`。会话形状：
+
+```ts
+type MonitorSessionFile = {
+  id: string;
+  name: string;
+  startedAt: string;
+  symbol: string;
+  timeframe: TimeFrame;
+  startingCapital: number;
+  maxRiskRatio: number;
+  detectFrom: string;
+  epochs: { from: string; measureIds: string[]; options: ReviewRunOptions }[];
+  trades: { key: string; functionId: string; judges: string[]; options: ReviewRunOptions; positionSize?: number; trade: SetupTrade }[];
+  events: (
+    | { kind: "entry"; time: string; key: string; functionId: string; judges: string[]; positionSize: number }
+    | { kind: "exit"; time: string; key: string; functionId: string; judges: string[]; outcome: "win" | "loss"; cashPnl: number }
+    | { kind: "judges"; time: string; fromBar: string; judges: string[] }
+  )[];
+  deleted: string[];
+};
+```
+
+旧日志形状：
 
 ```ts
 type MonitorJournalFile = {
@@ -29,13 +66,12 @@ type MonitorJournalFile = {
 };
 ```
 
-- 勾选中的函数、且 `signalTime` 不早于本会话第一根已收盘 K 线的交易，以本次扫描为准。扫描里没有的行删掉，不写入 `deleted`。未成交信号消失也走这条。窗口左端在这次会话里固定，不随最新 500 根左移。
-- `signalTime` 已经早于该会话窗口的记录保留，不再改写。
-- 取消勾选只停止更新，不删历史。
+- 新信号只收 `signalTime` 不早于当前 epoch 起点、且不早于检测起点的行。进行中的单只用它自己的 epoch 更新止损、止盈和离场。
+- 取消勾选只停止该形态的新信号，不删历史；已经持仓的单仍按入场时的选项管理到离场。
 - 删除把 key 写入 `deleted` 并去掉该行。下次扫描不得复活。
-- `GET /api/monitor/journal` 没有文件时返回空日志。坏 JSON 返回 500，不覆盖原文件。`PUT` 仍可写回校验后的日志。监控页的删除走 `POST /api/monitor/session/delete`，进行中的会话会记入 `deleted`，下次扫描不得复活。`POST /api/monitor/session` 开始，`PATCH` 改勾选，`DELETE` 停止。
+- `GET /api/monitor/journal` 没有文件时返回空日志。坏 JSON 返回 500，不覆盖原文件。`PUT` 仍可写回校验后的日志。监控页的删除走 `POST /api/monitor/session/delete`，带会话 id。进行中的会话会记入 `deleted`，下次扫描不得复活。已停止的会话同样改数据库里的明细和汇总。`POST /api/monitor/session` 开始，`PATCH` 改当前这一路的勾选，`DELETE /api/monitor/session?id=` 停止这一路。
 
-表在 K 线下方，分成进行中（`open` / `unfilled`）和已完成（`win` / `loss`）。列：形态、basis、方向、入场、当前止损、当前止盈、离场、状态、删除。表上方汇总全部记录的单数，以及已平仓交易的平均胜率、平均盈亏比（赢单平均 R / 输单平均 R 的绝对值）和总盈亏。没有已平仓交易时后三项是 `—`。总盈亏用离场成交价；没有成交明细时，赢单用计划盈利，输单用 `-risk`。
+表在 K 线下方，分成进行中（`open` / `unfilled`）和已完成（`win` / `loss`）。列：形态、basis、方向、judge、入场、当前止损、当前止盈、离场、状态、删除。表上方写出会话名称、东八区开始时间和权益，以及全部记录的单数、已平仓交易的平均胜率、平均盈亏比（赢单平均 R / 输单平均 R 的绝对值）和总盈亏。汇总在写入时算好存进 `summaries`。没有已平仓交易时后三项比率是 `—`。有 `positionSize` 时总盈亏是单位盈亏乘这份仓位；否则赢单用计划盈利，输单用 `-risk`。
 
 ## 离场价
 

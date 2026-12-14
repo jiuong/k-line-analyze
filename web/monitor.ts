@@ -1,19 +1,32 @@
 import { createDefaultChartHost, type ChartHost } from "../src/chart/host.js";
 import { closedBars } from "../src/page/closedBars.js";
 import {
+  formatSessionStart,
   journalToReports,
+  MONITOR_BAR_COUNT,
   monitorRows,
   monitorSummary,
   type MonitorJournalFile,
+  type MonitorSummary,
 } from "../src/page/monitorJournal.js";
 import type { ReviewRunOptions } from "../src/page/reviewModel.js";
 import { SCORE_FUNCTIONS, SECOND_ENTRY_JUDGES, type ScoreJudgeId } from "../src/strategy/scoreCatalog.js";
 import type { Bar, TimeFrame } from "../src/types/bars.js";
-import { isTimeFrame } from "../src/types/bars.js";
-import { toTimeString } from "../src/utils/time.js";
+import { isTimeFrame, timeframeSeconds } from "../src/types/bars.js";
+import { toTimeString, toUnixSeconds } from "../src/utils/time.js";
 import { isTakeProfitName, type TakeProfitName } from "../src/utils/takeProfit.js";
 
 type CatalogOption = { code: string; label: string };
+
+type MonitorSessionView = {
+  id: string;
+  name: string;
+  startedAt: string;
+  startingCapital: number;
+  maxRiskRatio: number;
+  detectFrom: string;
+  equity: number;
+};
 
 type MonitorSnapshot = {
   running: boolean;
@@ -23,12 +36,35 @@ type MonitorSnapshot = {
   options: ReviewRunOptions;
   bars: Bar[];
   journal: MonitorJournalFile | null;
+  session: MonitorSessionView | null;
   status: string;
+};
+
+type SessionListItem = {
+  id: string;
+  name: string;
+  symbol: string;
+  timeframe: string;
+  startedAt: string;
+  detectFrom: string;
+  status: "running" | "stopped";
+  summary: MonitorSummary & { equity: number };
+};
+
+type SessionDetail = SessionListItem & {
+  lastBarTime: string | null;
+  journal: MonitorJournalFile;
 };
 
 const form = document.querySelector<HTMLFormElement>("#monitor");
 const symbolSelect = document.querySelector<HTMLSelectElement>("#symbol");
 const timeframeSelect = document.querySelector<HTMLSelectElement>("#timeframe");
+const capitalInput = document.querySelector<HTMLInputElement>("#capital");
+const riskInput = document.querySelector<HTMLInputElement>("#risk-percent");
+const nameInput = document.querySelector<HTMLInputElement>("#session-name");
+const sessionToggle = document.querySelector<HTMLButtonElement>("#session-toggle");
+const sessionPanel = document.querySelector<HTMLElement>("#session-panel");
+const sessionList = document.querySelector<HTMLElement>("#session-list");
 const startButton = document.querySelector<HTMLButtonElement>("#start");
 const stopButton = document.querySelector<HTMLButtonElement>("#stop");
 const checksEl = document.querySelector<HTMLElement>("#monitor-checks");
@@ -42,6 +78,12 @@ if (
   !form ||
   !symbolSelect ||
   !timeframeSelect ||
+  !capitalInput ||
+  !riskInput ||
+  !nameInput ||
+  !sessionToggle ||
+  !sessionPanel ||
+  !sessionList ||
   !startButton ||
   !stopButton ||
   !checksEl ||
@@ -110,10 +152,15 @@ let mounted = false;
 let fitted = false;
 let paintedKey = "";
 let journal: MonitorJournalFile | null = null;
+let sessionView: MonitorSessionView | null = null;
 let lastClosedTime: string | undefined;
 let applying = false;
-let armed = false;
 let stream: EventSource | null = null;
+let catalog: SessionListItem[] = [];
+let runningSnaps: MonitorSnapshot[] = [];
+let selectedId: string | null = null;
+let showEpoch = 0;
+const DRAWER_KEY = "monitor-session-drawer";
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -124,15 +171,12 @@ stopButton.addEventListener("click", () => {
   void stop();
 });
 
-symbolSelect.addEventListener("change", () => {
-  if (applying || stopButton.hidden) return;
-  void stop();
+sessionToggle.addEventListener("click", () => {
+  const open = sessionPanel!.hidden;
+  setDrawer(open);
 });
 
-timeframeSelect.addEventListener("change", () => {
-  if (applying || stopButton.hidden) return;
-  void stop();
-});
+if (sessionStorage.getItem(DRAWER_KEY) === "open") setDrawer(true);
 
 window.addEventListener("pagehide", () => {
   stream?.close();
@@ -148,8 +192,14 @@ window.addEventListener("pageshow", () => {
 });
 
 void loadCatalog().finally(() => {
-  connect();
+  void loadSessions().finally(() => connect());
 });
+
+function setDrawer(open: boolean): void {
+  sessionPanel!.hidden = !open;
+  sessionToggle!.setAttribute("aria-expanded", open ? "true" : "false");
+  sessionStorage.setItem(DRAWER_KEY, open ? "open" : "closed");
+}
 
 function syncParams(): void {
   judgesEl!.hidden = !measureChecked("measureSecondEntry");
@@ -218,12 +268,25 @@ function reviewOptions(measureIds: readonly string[]): ReviewRunOptions {
   };
 }
 
-function sessionBody(): Record<string, unknown> {
+function sessionBody(): Record<string, unknown> | undefined {
+  const capital = Number(capitalInput!.value);
+  const riskPercent = Number(riskInput!.value);
+  if (!Number.isFinite(capital) || !(capital > 0)) {
+    statusEl!.textContent = "起始资金必须大于 0";
+    return undefined;
+  }
+  if (!Number.isFinite(riskPercent) || !(riskPercent > 0) || riskPercent > 100) {
+    statusEl!.textContent = "单笔风险必须大于 0 且不超过 100";
+    return undefined;
+  }
   const measureIds = selectedMeasures();
   const options = reviewOptions(measureIds);
   return {
     symbol: symbolSelect!.value.trim(),
     timeframe: timeframeSelect!.value.trim(),
+    startingCapital: capital,
+    maxRiskPercent: riskPercent,
+    name: nameInput!.value,
     measureIds,
     ...(options.entryCount !== undefined ? { entryCount: options.entryCount } : {}),
     ...(options.judges !== undefined ? { judges: options.judges } : {}),
@@ -286,8 +349,26 @@ function connect(): void {
   stream?.close();
   stream = new EventSource("/api/monitor/stream");
   stream.onmessage = (event) => {
-    applySnapshot(JSON.parse(event.data) as MonitorSnapshot);
+    applyStream(JSON.parse(event.data) as { sessions: MonitorSnapshot[] });
   };
+}
+
+async function loadSessions(): Promise<void> {
+  const response = await fetch("/api/monitor/sessions");
+  const body = (await response.json()) as { sessions?: SessionListItem[]; error?: string };
+  if (!response.ok) {
+    statusEl!.textContent = body.error ?? response.statusText;
+    return;
+  }
+  catalog = body.sessions ?? [];
+  renderSessionList();
+  syncStopButton();
+  if (selectedId && selectedRunning()) return;
+  if (selectedId && catalog.some((item) => item.id === selectedId && item.status === "stopped")) {
+    void showStopped(selectedId);
+    return;
+  }
+  if (selectedId === null && catalog[0]) void selectSession(catalog[0].id, true);
 }
 
 async function start(): Promise<void> {
@@ -297,30 +378,47 @@ async function start(): Promise<void> {
     statusEl!.textContent = "请选择品种和周期";
     return;
   }
-  armed = true;
+  const bodyPayload = sessionBody();
+  if (bodyPayload === undefined) return;
   const response = await fetch("/api/monitor/session", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(sessionBody()),
+    body: JSON.stringify(bodyPayload),
   });
-  const body = (await response.json()) as { error?: string };
-  if (!response.ok) statusEl!.textContent = body.error ?? response.statusText;
+  const body = (await response.json()) as { id?: string; error?: string };
+  if (!response.ok) {
+    statusEl!.textContent = body.error ?? response.statusText;
+    return;
+  }
+  if (body.id) {
+    selectedId = body.id;
+    await loadSessions();
+  }
 }
 
 async function stop(): Promise<void> {
-  const response = await fetch("/api/monitor/session", { method: "DELETE" });
+  if (!selectedId) return;
+  const response = await fetch(`/api/monitor/session?id=${encodeURIComponent(selectedId)}`, {
+    method: "DELETE",
+  });
   const body = (await response.json()) as { error?: string };
-  if (!response.ok) statusEl!.textContent = body.error ?? response.statusText;
+  if (!response.ok) {
+    statusEl!.textContent = body.error ?? response.statusText;
+    return;
+  }
+  await loadSessions();
+  void selectSession(selectedId, false);
 }
 
 async function pushOptions(): Promise<void> {
-  if (applying || stopButton!.hidden) return;
+  if (applying || !selectedRunning()) return;
   const measureIds = selectedMeasures();
   const options = reviewOptions(measureIds);
   const response = await fetch("/api/monitor/session", {
     method: "PATCH",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
+      id: selectedId,
       measureIds,
       ...(options.entryCount !== undefined ? { entryCount: options.entryCount } : {}),
       ...(options.judges !== undefined ? { judges: options.judges } : {}),
@@ -331,25 +429,134 @@ async function pushOptions(): Promise<void> {
   if (!response.ok) statusEl!.textContent = body.error ?? response.statusText;
 }
 
-function applySnapshot(snapshot: MonitorSnapshot): void {
-  statusEl!.textContent = snapshot.status;
-  startButton!.hidden = snapshot.running;
-  stopButton!.hidden = !snapshot.running;
-  if (snapshot.running && !armed) adoptSession(snapshot);
-  journal = snapshot.journal;
-  const key = `${snapshot.symbol}|${snapshot.timeframe}`;
+function selectedRunning(): MonitorSnapshot | undefined {
+  return runningSnaps.find((snap) => snap.session?.id === selectedId);
+}
+
+function applyStream(payload: { sessions: MonitorSnapshot[] }): void {
+  const previous = new Set(
+    catalog.filter((item) => item.status === "running").map((item) => item.id),
+  );
+  runningSnaps = payload.sessions;
+  const next = new Set(
+    runningSnaps.flatMap((snap) => (snap.session ? [snap.session.id] : [])),
+  );
+  const changed = previous.size !== next.size || [...next].some((id) => !previous.has(id));
+  for (const snap of runningSnaps) {
+    const item = catalog.find((row) => row.id === snap.session?.id);
+    if (!item || !snap.journal || !snap.session) continue;
+    item.status = "running";
+    item.summary = { ...monitorSummary(snap.journal), equity: snap.session.equity };
+  }
+  renderSessionList();
+  if (changed) void loadSessions();
+  const running = selectedRunning();
+  if (running) showRunning(running, false);
+  syncStopButton();
+}
+
+function syncStopButton(): void {
+  stopButton!.hidden = selectedRunning() === undefined;
+}
+
+async function selectSession(id: string, adopt: boolean): Promise<void> {
+  selectedId = id;
+  renderSessionList();
+  syncStopButton();
+  const running = selectedRunning();
+  if (running) {
+    showRunning(running, adopt);
+    return;
+  }
+  await showStopped(id);
+}
+
+function showRunning(snap: MonitorSnapshot, adopt: boolean): void {
+  if (snap.session?.id !== selectedId) return;
+  showEpoch += 1;
+  if (adopt) adoptSession(snap);
+  statusEl!.textContent = snap.status;
+  journal = snap.journal;
+  sessionView = snap.session;
+  const key = `${snap.session?.id ?? ""}|${snap.symbol}|${snap.timeframe}`;
   if (key !== paintedKey) {
     fitted = false;
     paintedKey = key;
   }
-  if (snapshot.bars.length > 0) void paint(snapshot.bars, snapshot.timeframe);
+  if (snap.bars.length > 0 && isTimeFrame(snap.timeframe)) void paint(snap.bars, snap.timeframe);
   else renderTable();
+  syncStopButton();
+}
+
+async function showStopped(id: string): Promise<void> {
+  const epoch = ++showEpoch;
+  const response = await fetch(`/api/monitor/sessions/${encodeURIComponent(id)}`);
+  const detail = (await response.json()) as SessionDetail & { error?: string };
+  if (epoch !== showEpoch || selectedId !== id) return;
+  if (!response.ok) {
+    statusEl!.textContent = detail.error ?? response.statusText;
+    return;
+  }
+  journal = detail.journal;
+  sessionView = {
+    id: detail.id,
+    name: detail.name,
+    startedAt: detail.startedAt,
+    startingCapital: 0,
+    maxRiskRatio: 0,
+    detectFrom: detail.detectFrom,
+    equity: detail.summary.equity,
+  };
+  statusEl!.textContent = "已停止";
+  renderTable();
+  syncStopButton();
+  if (!detail.lastBarTime || !isTimeFrame(detail.timeframe)) {
+    await clearMarks();
+    return;
+  }
+  const from = toUnixSeconds(detail.detectFrom) - MONITOR_BAR_COUNT * timeframeSeconds(detail.timeframe);
+  const to = toUnixSeconds(detail.lastBarTime);
+  const barsResponse = await fetch(
+    `/api/bars?symbol=${encodeURIComponent(detail.symbol)}&timeframe=${encodeURIComponent(detail.timeframe)}&from=${from}&to=${to}`,
+  );
+  const barsBody = (await barsResponse.json()) as { data?: Bar[]; error?: string };
+  if (epoch !== showEpoch || selectedId !== id) return;
+  if (!barsResponse.ok || !barsBody.data) {
+    statusEl!.textContent = barsBody.error ?? "K线未能读取";
+    await clearMarks();
+    return;
+  }
+  const key = `${detail.id}|${detail.symbol}|${detail.timeframe}`;
+  if (key !== paintedKey) {
+    fitted = false;
+    paintedKey = key;
+  }
+  await paint(barsBody.data, detail.timeframe);
+}
+
+function renderSessionList(): void {
+  sessionList!.replaceChildren();
+  for (const item of catalog) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    if (item.id === selectedId) button.setAttribute("aria-current", "true");
+    const name = document.createElement("span");
+    name.textContent = item.name;
+    const meta = document.createElement("span");
+    meta.className = "session-meta";
+    meta.textContent = `${formatSessionStart(item.startedAt)} · ${item.status === "running" ? "进行中" : "已停止"} · ${item.summary.count} 单 · ${formatPnl(item.summary.totalPnl)}`;
+    button.append(name, meta);
+    button.addEventListener("click", () => {
+      void selectSession(item.id, true);
+    });
+    li.append(button);
+    sessionList!.append(li);
+  }
 }
 
 function adoptSession(snapshot: MonitorSnapshot): void {
   applying = true;
-  if (snapshot.symbol !== "") symbolSelect!.value = snapshot.symbol;
-  if (isTimeFrame(snapshot.timeframe)) timeframeSelect!.value = snapshot.timeframe;
   for (const box of Array.from(checksEl!.querySelectorAll<HTMLInputElement>("input[data-measure]"))) {
     box.checked = snapshot.measureIds.includes(box.dataset.measure ?? "");
   }
@@ -363,7 +570,6 @@ function adoptSession(snapshot: MonitorSnapshot): void {
   if (targets?.measureSecondEntry) setTarget("measureSecondEntry", targets.measureSecondEntry);
   if (targets?.measureFailedBreakout) setTarget("measureFailedBreakout", targets.measureFailedBreakout);
   applying = false;
-  armed = true;
 }
 
 function setTarget(functionId: string, value: string): void {
@@ -386,7 +592,19 @@ async function paint(bars: readonly Bar[], timeframe: string): Promise<void> {
   const closed = closedBars(bars, timeframe, Math.floor(Date.now() / 1000));
   lastClosedTime = closed.length > 0 ? toTimeString(closed[closed.length - 1]!.time) : undefined;
   chart.setReports(journal ? journalToReports(journal, lastClosedTime) : []);
+  chart.setMarks(
+    sessionView
+      ? [{ time: sessionView.detectFrom, label: formatSessionStart(sessionView.startedAt) }]
+      : [],
+  );
   renderTable();
+}
+
+async function clearMarks(): Promise<void> {
+  const chart = host ?? (await hostReady);
+  host = chart;
+  chart.setReports([]);
+  chart.setMarks([]);
 }
 
 function renderTable(): void {
@@ -408,7 +626,15 @@ function renderSummary(book: MonitorJournalFile): HTMLElement {
   const summary = monitorSummary(book);
   const line = document.createElement("p");
   line.className = "summary";
+  const account = sessionView
+    ? [
+        sessionView.name,
+        `开始 ${formatSessionStart(sessionView.startedAt)}`,
+        `权益 ${formatEquity(sessionView.equity)}`,
+      ]
+    : [];
   line.textContent = [
+    ...account,
     `单数 ${summary.count}`,
     `平均胜率 ${formatRate(summary.winRate)}`,
     `平均盈亏比 ${formatRatio(summary.payoffRatio)}`,
@@ -431,7 +657,7 @@ function renderSection(title: string, rows: ReturnType<typeof monitorRows>["open
   }
   const table = document.createElement("table");
   const head = document.createElement("tr");
-  for (const label of ["形态", "Basis", "方向", "入场", "止损", "止盈", "离场", "状态", ""]) {
+  for (const label of ["形态", "Basis", "方向", "Judge", "入场", "止损", "止盈", "离场", "状态", ""]) {
     const th = document.createElement("th");
     th.textContent = label;
     head.append(th);
@@ -445,6 +671,7 @@ function renderSection(title: string, rows: ReturnType<typeof monitorRows>["open
       row.measure,
       row.basis,
       row.direction,
+      judgeText(row.judges),
       formatPrice(row.entry),
       formatPrice(row.stop),
       formatPrice(row.target),
@@ -472,15 +699,31 @@ function renderSection(title: string, rows: ReturnType<typeof monitorRows>["open
 }
 
 async function removeTrade(key: string): Promise<void> {
-  const symbol = symbolSelect!.value.trim();
-  const timeframe = timeframeSelect!.value.trim();
+  if (!selectedId) return;
   const response = await fetch("/api/monitor/session/delete", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ symbol, timeframe, key }),
+    body: JSON.stringify({ id: selectedId, key }),
   });
   const body = (await response.json()) as { error?: string };
-  if (!response.ok) statusEl!.textContent = body.error ?? response.statusText;
+  if (!response.ok) {
+    statusEl!.textContent = body.error ?? response.statusText;
+    return;
+  }
+  if (!selectedRunning() && selectedId) void showStopped(selectedId);
+  void loadSessions();
+}
+
+function judgeText(value: string): string {
+  if (value === "无") return value;
+  return value
+    .split(" ")
+    .map((id) => SECOND_ENTRY_JUDGES.find((judge) => judge.id === id)?.label ?? id)
+    .join(" ");
+}
+
+function formatEquity(value: number): string {
+  return String(Math.round(value * 100) / 100);
 }
 
 function formatPrice(value: number): string {

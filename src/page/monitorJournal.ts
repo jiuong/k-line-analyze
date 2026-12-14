@@ -1,5 +1,8 @@
+import type { ReviewRunOptions } from "./reviewModel.js";
+import type { ScoreJudgeId } from "../strategy/scoreCatalog.js";
 import type { TimeFrame } from "../types/bars.js";
 import { isTimeFrame } from "../types/bars.js";
+import { toEast8TimeString } from "../utils/time.js";
 import {
   scoreTradeStats,
   summarizeTrades,
@@ -27,6 +30,60 @@ export type MonitorTradeRecord = {
   key: string;
   functionId: string;
   trade: SetupTrade;
+  /** Judges in force when this trade was accepted. Omitted on older journals. */
+  judges?: readonly ScoreJudgeId[];
+  /** Review options in force when this trade was accepted. */
+  options?: ReviewRunOptions;
+  /** Cash size frozen at fill. Unit-scan PnL is multiplied by this. */
+  positionSize?: number;
+};
+
+export type MonitorEpoch = {
+  from: string;
+  measureIds: string[];
+  options: ReviewRunOptions;
+};
+
+export type MonitorEvent =
+  | {
+      kind: "entry";
+      time: string;
+      key: string;
+      functionId: string;
+      judges: ScoreJudgeId[];
+      positionSize: number;
+    }
+  | {
+      kind: "exit";
+      time: string;
+      key: string;
+      functionId: string;
+      judges: ScoreJudgeId[];
+      outcome: "win" | "loss";
+      cashPnl: number;
+    }
+  | {
+      kind: "judges";
+      time: string;
+      fromBar: string;
+      judges: ScoreJudgeId[];
+    };
+
+export type MonitorSessionFile = {
+  id: string;
+  /** Display name. Older files omit it and are read back as the id. */
+  name: string;
+  startedAt: string;
+  symbol: string;
+  timeframe: TimeFrame;
+  startingCapital: number;
+  /** Fraction of equity risked on the initial stop. `0.01` is 1%. */
+  maxRiskRatio: number;
+  detectFrom: string;
+  epochs: MonitorEpoch[];
+  trades: MonitorTradeRecord[];
+  events: MonitorEvent[];
+  deleted: string[];
 };
 
 export type MonitorJournalFile = {
@@ -46,6 +103,7 @@ export type MonitorRow = {
   target: number;
   exit: string;
   status: string;
+  judges: string;
   section: "open" | "done";
 };
 
@@ -162,8 +220,8 @@ export function monitorSummary(journal: MonitorJournalFile): MonitorSummary {
   const stats = scoreTradeStats(trades);
   let total = 0;
   let closed = false;
-  for (const trade of trades) {
-    const pnl = tradeCashPnl(trade);
+  for (const row of journal.trades) {
+    const pnl = monitorCashPnl(row);
     if (pnl === null) continue;
     total += pnl;
     closed = true;
@@ -412,6 +470,7 @@ function toRow(row: MonitorTradeRecord): MonitorRow {
     target: trade.activeTarget,
     exit: trade.exit ? String(trade.exit.price) : "",
     status: statusLabel(trade.outcome),
+    judges: judgeLabel(row.judges),
     section: done ? "done" : "open",
   };
 }
@@ -431,4 +490,571 @@ export function assertMonitorName(symbol: string, timeframe: string): TimeFrame 
     throw new MonitorJournalError(400, "timeframe is invalid");
   }
   return timeframe;
+}
+
+/** Unit-scan cash PnL, scaled by the frozen position size when the session set one. */
+export function monitorCashPnl(row: MonitorTradeRecord): number | null {
+  const unit = tradeCashPnl(row.trade);
+  if (unit === null) return null;
+  if (row.positionSize === undefined) return unit;
+  return unit * row.positionSize;
+}
+
+/**
+ * Size so a full hit of the initial stop loses `equity * maxRiskRatio`.
+ * Null when equity, the ratio, or the price risk cannot fund a position.
+ */
+export function positionSizeForRisk(
+  equity: number,
+  maxRiskRatio: number,
+  priceRisk: number,
+): number | null {
+  if (!(equity > 0) || !(maxRiskRatio > 0) || !(priceRisk > 0)) return null;
+  return (equity * maxRiskRatio) / priceRisk;
+}
+
+/** Starting capital plus cash PnL of trades that have already closed. */
+export function sessionEquity(session: MonitorSessionFile): number {
+  let equity = session.startingCapital;
+  for (const row of session.trades) {
+    const pnl = monitorCashPnl(row);
+    if (pnl === null) continue;
+    equity += pnl;
+  }
+  return equity;
+}
+
+/** East-8 wall time to the minute, for the overview and the chart label. */
+export function formatSessionStart(startedAt: string): string {
+  const east = toEast8TimeString(startedAt);
+  return `${east.slice(0, 10)} ${east.slice(11, 16)}`;
+}
+
+export function assertSessionId(value: unknown): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(value)) {
+    throw new MonitorJournalError(400, "session id is invalid");
+  }
+  return value;
+}
+
+/** Trimmed display name, 1–32 characters, no control characters. */
+export function assertSessionName(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new MonitorJournalError(400, "session name must be 1 to 32 characters");
+  }
+  const name = value.trim();
+  const length = [...name].length;
+  if (length < 1 || length > 32 || /[\u0000-\u001f]/.test(name)) {
+    throw new MonitorJournalError(400, "session name must be 1 to 32 characters");
+  }
+  return name;
+}
+
+export function createMonitorSession(input: {
+  id: string;
+  name: string;
+  startedAt: string;
+  symbol: string;
+  timeframe: TimeFrame;
+  startingCapital: number;
+  maxRiskRatio: number;
+  detectFrom: string;
+  measureIds: readonly string[];
+  options: ReviewRunOptions;
+}): MonitorSessionFile {
+  return {
+    id: assertSessionId(input.id),
+    name: assertSessionName(input.name),
+    startedAt: input.startedAt,
+    symbol: input.symbol,
+    timeframe: input.timeframe,
+    startingCapital: input.startingCapital,
+    maxRiskRatio: input.maxRiskRatio,
+    detectFrom: input.detectFrom,
+    epochs: [
+      {
+        from: input.detectFrom,
+        measureIds: [...input.measureIds],
+        options: copyOptions(input.options),
+      },
+    ],
+    trades: [],
+    events: [],
+    deleted: [],
+  };
+}
+
+/**
+ * Record an options change. The same bar keeps one epoch, so repeated edits
+ * before that bar closes leave only the latest judges.
+ */
+export function pushMonitorEpoch(
+  session: MonitorSessionFile,
+  fromBar: string,
+  measureIds: readonly string[],
+  options: ReviewRunOptions,
+  at: string,
+): MonitorSessionFile {
+  const epoch: MonitorEpoch = {
+    from: fromBar,
+    measureIds: [...measureIds],
+    options: copyOptions(options),
+  };
+  const last = session.epochs[session.epochs.length - 1];
+  if (last !== undefined && epochSame(last, epoch)) return session;
+  const epochs = session.epochs.map((item) => ({
+    ...item,
+    measureIds: [...item.measureIds],
+    options: copyOptions(item.options),
+  }));
+  let events = session.events.map((event) => ({ ...event }));
+  if (last !== undefined && last.from === fromBar) {
+    epochs[epochs.length - 1] = epoch;
+    events = events.filter((event) => !(event.kind === "judges" && event.fromBar === fromBar));
+  } else {
+    epochs.push(epoch);
+  }
+  events.push({
+    kind: "judges",
+    time: at,
+    fromBar,
+    judges: [...(options.judges ?? [])],
+  });
+  return { ...session, epochs, events };
+}
+
+export type MonitorScanBatch = {
+  measureIds: readonly string[];
+  options: ReviewRunOptions;
+  reports: readonly SetupReport[];
+};
+
+/**
+ * Accept new signals from the current epoch only. Open trades advance on the
+ * review that used the options they were accepted with. Closed trades stay.
+ */
+export function applyMonitorScans(
+  session: MonitorSessionFile,
+  input: {
+    currentFrom: string;
+    current: MonitorScanBatch;
+    frozen: readonly MonitorScanBatch[];
+  },
+): MonitorSessionFile {
+  const deleted = new Set(session.deleted);
+  const trades = session.trades.map(copyRecord);
+  const events = session.events.map((event) => ({ ...event }));
+  let equity = sessionEquity(session);
+
+  for (let index = 0; index < trades.length; index += 1) {
+    const previous = trades[index]!;
+    if (previous.trade.outcome === "win" || previous.trade.outcome === "loss") continue;
+    const next = scanTrade(previous, input.current, input.frozen);
+    if (next === undefined) continue;
+    const updated = adoptScan(previous, next, session.maxRiskRatio, equity);
+    if (updated === undefined) continue;
+    trades[index] = updated.row;
+    events.push(...updated.events);
+    equity += updated.equityDelta;
+  }
+
+  const known = new Set(trades.map((row) => row.key));
+  const fresh: { functionId: string; trade: SetupTrade }[] = [];
+  for (const report of input.current.reports) {
+    if (!input.current.measureIds.includes(report.functionId)) continue;
+    for (const trade of report.trades) {
+      const key = monitorTradeKey(report.functionId, trade);
+      if (deleted.has(key) || known.has(key)) continue;
+      if (trade.signalTime < session.detectFrom || trade.signalTime < input.currentFrom) continue;
+      known.add(key);
+      fresh.push({ functionId: report.functionId, trade });
+    }
+  }
+  fresh.sort((left, right) => left.trade.signalTime.localeCompare(right.trade.signalTime));
+  for (const item of fresh) {
+    const accepted = acceptTrade(
+      item.functionId,
+      item.trade,
+      input.current.options,
+      session.maxRiskRatio,
+      equity,
+    );
+    if (accepted === undefined) {
+      known.delete(monitorTradeKey(item.functionId, item.trade));
+      continue;
+    }
+    trades.push(accepted.row);
+    events.push(...accepted.events);
+    equity += accepted.equityDelta;
+  }
+
+  return {
+    ...session,
+    trades,
+    events,
+    deleted: [...deleted],
+  };
+}
+
+export function deleteSessionTrade(
+  session: MonitorSessionFile,
+  key: string,
+): MonitorSessionFile {
+  return {
+    ...session,
+    trades: session.trades.filter((row) => row.key !== key),
+    deleted: session.deleted.includes(key) ? [...session.deleted] : [...session.deleted, key],
+  };
+}
+
+export function sessionToJournal(session: MonitorSessionFile): MonitorJournalFile {
+  return {
+    symbol: session.symbol,
+    timeframe: session.timeframe,
+    trades: session.trades.map(copyRecord),
+    deleted: [...session.deleted],
+  };
+}
+
+function readSessionName(value: unknown, id: string): string {
+  if (typeof value !== "string" || value.trim() === "") return id;
+  return assertSessionName(value);
+}
+
+export function parseMonitorSessionFile(value: unknown): MonitorSessionFile {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new MonitorJournalError(400, "session must be an object");
+  }
+  const row = value as Partial<MonitorSessionFile>;
+  const id = assertSessionId(row.id);
+  if (typeof row.startedAt !== "string" || row.startedAt === "") {
+    throw new MonitorJournalError(400, "session startedAt is required");
+  }
+  if (typeof row.symbol !== "string") {
+    throw new MonitorJournalError(400, "session symbol is required");
+  }
+  const timeframe = assertMonitorName(row.symbol, typeof row.timeframe === "string" ? row.timeframe : "");
+  const startingCapital = positiveFinite(row.startingCapital, "startingCapital");
+  const maxRiskRatio = row.maxRiskRatio;
+  if (typeof maxRiskRatio !== "number" || !Number.isFinite(maxRiskRatio) || maxRiskRatio <= 0 || maxRiskRatio > 1) {
+    throw new MonitorJournalError(400, "maxRiskRatio must be greater than 0 and at most 1");
+  }
+  if (typeof row.detectFrom !== "string" || row.detectFrom === "") {
+    throw new MonitorJournalError(400, "session detectFrom is required");
+  }
+  if (!Array.isArray(row.epochs) || row.epochs.length === 0) {
+    throw new MonitorJournalError(400, "session needs epochs");
+  }
+  if (!Array.isArray(row.trades) || !Array.isArray(row.events) || !Array.isArray(row.deleted)) {
+    throw new MonitorJournalError(400, "session needs trades, events, and deleted arrays");
+  }
+  return {
+    id,
+    name: readSessionName(row.name, id),
+    startedAt: row.startedAt,
+    symbol: row.symbol,
+    timeframe,
+    startingCapital,
+    maxRiskRatio,
+    detectFrom: row.detectFrom,
+    epochs: row.epochs.map(parseEpoch),
+    trades: row.trades.map(parseSessionTrade),
+    events: row.events.map(parseEvent),
+    deleted: parseDeleted(row.deleted),
+  };
+}
+
+function acceptTrade(
+  functionId: string,
+  trade: SetupTrade,
+  options: ReviewRunOptions,
+  maxRiskRatio: number,
+  equity: number,
+): { row: MonitorTradeRecord; events: MonitorEvent[]; equityDelta: number } | undefined {
+  const filled = trade.outcome !== "unfilled";
+  let positionSize: number | undefined;
+  if (filled) {
+    const sized = positionSizeForRisk(equity, maxRiskRatio, trade.risk);
+    if (sized === null) return undefined;
+    positionSize = sized;
+  }
+  const row = recordFromScan(functionId, trade, options, positionSize);
+  return finishRecord(undefined, row);
+}
+
+function adoptScan(
+  previous: MonitorTradeRecord,
+  trade: SetupTrade,
+  maxRiskRatio: number,
+  equity: number,
+): { row: MonitorTradeRecord; events: MonitorEvent[]; equityDelta: number } | undefined {
+  const filled = trade.outcome !== "unfilled";
+  let positionSize = previous.positionSize;
+  if (filled && positionSize === undefined) {
+    const sized = positionSizeForRisk(equity, maxRiskRatio, trade.risk);
+    if (sized === null) return undefined;
+    positionSize = sized;
+  }
+  const row: MonitorTradeRecord = {
+    ...previous,
+    trade: copyTrade(trade),
+    ...(positionSize !== undefined ? { positionSize } : {}),
+  };
+  return finishRecord(previous, row);
+}
+
+function finishRecord(
+  previous: MonitorTradeRecord | undefined,
+  row: MonitorTradeRecord,
+): { row: MonitorTradeRecord; events: MonitorEvent[]; equityDelta: number } {
+  const events: MonitorEvent[] = [];
+  const wasFilled = previous !== undefined && previous.trade.outcome !== "unfilled";
+  const filled = row.trade.outcome !== "unfilled";
+  if (filled && !wasFilled && row.positionSize !== undefined) {
+    events.push({
+      kind: "entry",
+      time: row.trade.signalTime,
+      key: row.key,
+      functionId: row.functionId,
+      judges: [...(row.judges ?? [])],
+      positionSize: row.positionSize,
+    });
+  }
+  const wasClosed = previous?.trade.outcome === "win" || previous?.trade.outcome === "loss";
+  const closed = row.trade.outcome === "win" || row.trade.outcome === "loss";
+  let equityDelta = 0;
+  if (closed && !wasClosed) {
+    const cash = monitorCashPnl(row);
+    if (cash !== null && (row.trade.outcome === "win" || row.trade.outcome === "loss")) {
+      equityDelta = cash;
+      events.push({
+        kind: "exit",
+        time: row.trade.exit?.time ?? row.trade.signalTime,
+        key: row.key,
+        functionId: row.functionId,
+        judges: [...(row.judges ?? [])],
+        outcome: row.trade.outcome,
+        cashPnl: cash,
+      });
+    }
+  }
+  return { row, events, equityDelta };
+}
+
+function recordFromScan(
+  functionId: string,
+  trade: SetupTrade,
+  options: ReviewRunOptions,
+  positionSize: number | undefined,
+): MonitorTradeRecord {
+  const copied = copyOptions(options);
+  return {
+    key: monitorTradeKey(functionId, trade),
+    functionId,
+    judges: [...(copied.judges ?? [])],
+    options: copied,
+    ...(positionSize !== undefined ? { positionSize } : {}),
+    trade: copyTrade(trade),
+  };
+}
+
+function scanTrade(
+  row: MonitorTradeRecord,
+  current: MonitorScanBatch,
+  frozen: readonly MonitorScanBatch[],
+): SetupTrade | undefined {
+  const options = row.options ?? {};
+  const usesCurrent = optionsEqual(options, current.options) && current.measureIds.includes(row.functionId);
+  const batch = usesCurrent
+    ? current
+    : frozen.find((item) => optionsEqual(item.options, options) && item.measureIds.includes(row.functionId));
+  if (batch === undefined) return undefined;
+  for (const report of batch.reports) {
+    if (report.functionId !== row.functionId) continue;
+    for (const trade of report.trades) {
+      if (monitorTradeKey(report.functionId, trade) === row.key) return trade;
+    }
+  }
+  return undefined;
+}
+
+function copyRecord(row: MonitorTradeRecord): MonitorTradeRecord {
+  return {
+    key: row.key,
+    functionId: row.functionId,
+    trade: copyTrade(row.trade),
+    ...(row.judges !== undefined ? { judges: [...row.judges] } : {}),
+    ...(row.options !== undefined ? { options: copyOptions(row.options) } : {}),
+    ...(row.positionSize !== undefined ? { positionSize: row.positionSize } : {}),
+  };
+}
+
+function copyOptions(options: ReviewRunOptions): ReviewRunOptions {
+  return {
+    ...(options.entryCount !== undefined ? { entryCount: options.entryCount } : {}),
+    ...(options.judges !== undefined ? { judges: [...options.judges] } : {}),
+    ...(options.targets !== undefined ? { targets: { ...options.targets } } : {}),
+  };
+}
+
+function optionsEqual(left: ReviewRunOptions, right: ReviewRunOptions): boolean {
+  return JSON.stringify(copyOptions(left)) === JSON.stringify(copyOptions(right));
+}
+
+function epochSame(left: MonitorEpoch, right: MonitorEpoch): boolean {
+  return (
+    left.from === right.from &&
+    JSON.stringify(left.measureIds) === JSON.stringify(right.measureIds) &&
+    optionsEqual(left.options, right.options)
+  );
+}
+
+function judgeLabel(judges: readonly ScoreJudgeId[] | undefined): string {
+  if (judges === undefined || judges.length === 0) return "无";
+  return judges.join(" ");
+}
+
+function positiveFinite(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || !(value > 0)) {
+    throw new MonitorJournalError(400, `${name} must be a finite number greater than 0`);
+  }
+  return value;
+}
+
+function parseEpoch(value: unknown): MonitorEpoch {
+  if (!value || typeof value !== "object") {
+    throw new MonitorJournalError(400, "epoch must be an object");
+  }
+  const epoch = value as { from?: unknown; measureIds?: unknown; options?: unknown };
+  if (typeof epoch.from !== "string" || epoch.from === "") {
+    throw new MonitorJournalError(400, "epoch from is required");
+  }
+  if (!Array.isArray(epoch.measureIds)) {
+    throw new MonitorJournalError(400, "epoch measureIds must be a list");
+  }
+  const measureIds = epoch.measureIds.filter((id): id is string => typeof id === "string" && id !== "");
+  return { from: epoch.from, measureIds, options: parseOptions(epoch.options) };
+}
+
+function parseOptions(value: unknown): ReviewRunOptions {
+  if (value === undefined) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new MonitorJournalError(400, "epoch options must be an object");
+  }
+  const row = value as ReviewRunOptions;
+  const options: ReviewRunOptions = {};
+  if (row.entryCount !== undefined) {
+    if (typeof row.entryCount !== "number" || !Number.isInteger(row.entryCount) || row.entryCount < 1) {
+      throw new MonitorJournalError(400, "entryCount must be an integer >= 1");
+    }
+    options.entryCount = row.entryCount;
+  }
+  if (row.judges !== undefined) {
+    if (!Array.isArray(row.judges)) throw new MonitorJournalError(400, "judges must be a list");
+    options.judges = row.judges.filter((id): id is ScoreJudgeId => typeof id === "string");
+  }
+  if (row.targets !== undefined) {
+    if (!row.targets || typeof row.targets !== "object") {
+      throw new MonitorJournalError(400, "targets must be an object");
+    }
+    options.targets = { ...row.targets };
+  }
+  return options;
+}
+
+function parseSessionTrade(value: unknown): MonitorTradeRecord {
+  const record = parseRecord(value);
+  if (!value || typeof value !== "object") return record;
+  const row = value as { judges?: unknown; options?: unknown; positionSize?: unknown };
+  if (Array.isArray(row.judges)) {
+    record.judges = row.judges.filter((id): id is ScoreJudgeId => typeof id === "string");
+  }
+  if (row.options !== undefined) record.options = parseOptions(row.options);
+  if (row.positionSize !== undefined) record.positionSize = finite(row.positionSize, "positionSize");
+  return record;
+}
+
+function parseEvent(value: unknown): MonitorEvent {
+  if (!value || typeof value !== "object") {
+    throw new MonitorJournalError(400, "event must be an object");
+  }
+  const event = value as { kind?: unknown };
+  if (event.kind === "entry") return parseEntryEvent(event);
+  if (event.kind === "exit") return parseExitEvent(event);
+  if (event.kind === "judges") return parseJudgesEvent(event);
+  throw new MonitorJournalError(400, "event kind is invalid");
+}
+
+function parseEntryEvent(value: object): MonitorEvent {
+  const event = value as {
+    time?: unknown;
+    key?: unknown;
+    functionId?: unknown;
+    judges?: unknown;
+    positionSize?: unknown;
+  };
+  return {
+    kind: "entry",
+    time: requiredString(event.time, "event time"),
+    key: requiredString(event.key, "event key"),
+    functionId: requiredString(event.functionId, "event functionId"),
+    judges: parseJudgeList(event.judges),
+    positionSize: finite(event.positionSize, "positionSize"),
+  };
+}
+
+function parseExitEvent(value: object): MonitorEvent {
+  const event = value as {
+    time?: unknown;
+    key?: unknown;
+    functionId?: unknown;
+    judges?: unknown;
+    outcome?: unknown;
+    cashPnl?: unknown;
+  };
+  if (event.outcome !== "win" && event.outcome !== "loss") {
+    throw new MonitorJournalError(400, "exit outcome is invalid");
+  }
+  return {
+    kind: "exit",
+    time: requiredString(event.time, "event time"),
+    key: requiredString(event.key, "event key"),
+    functionId: requiredString(event.functionId, "event functionId"),
+    judges: parseJudgeList(event.judges),
+    outcome: event.outcome,
+    cashPnl: finite(event.cashPnl, "cashPnl"),
+  };
+}
+
+function parseJudgesEvent(value: object): MonitorEvent {
+  const event = value as { time?: unknown; fromBar?: unknown; judges?: unknown };
+  return {
+    kind: "judges",
+    time: requiredString(event.time, "event time"),
+    fromBar: requiredString(event.fromBar, "event fromBar"),
+    judges: parseJudgeList(event.judges),
+  };
+}
+
+function parseJudgeList(value: unknown): ScoreJudgeId[] {
+  if (!Array.isArray(value)) throw new MonitorJournalError(400, "event judges must be a list");
+  return value.filter((id): id is ScoreJudgeId => typeof id === "string");
+}
+
+function parseDeleted(value: unknown[]): string[] {
+  const deleted: string[] = [];
+  for (const key of value) {
+    if (typeof key !== "string" || key === "") {
+      throw new MonitorJournalError(400, "deleted keys must be strings");
+    }
+    if (!deleted.includes(key)) deleted.push(key);
+  }
+  return deleted;
+}
+
+function requiredString(value: unknown, name: string): string {
+  if (typeof value !== "string" || value === "") {
+    throw new MonitorJournalError(400, `${name} is required`);
+  }
+  return value;
 }

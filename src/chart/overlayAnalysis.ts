@@ -47,9 +47,16 @@ type OverlayCanvas = {
   textAlign: CanvasTextAlign;
 };
 
+export type SessionMark = {
+  /** UTC bar open. Drawn as a vertical line. */
+  time: string;
+  label: string;
+};
+
 export type OverlayInputs = {
   results: readonly AnalysisResult[];
   reports?: readonly SetupReport[];
+  marks?: readonly SessionMark[];
 };
 
 /** One mark per `results[].levels` entry. Time is East-8 bar open. */
@@ -74,9 +81,10 @@ export function createAnalysisRenderer(
   return {
     id: ANALYSIS_OVERLAY_ID,
     render(ctx, cs) {
-      const { results, reports = [] } = getInputs();
+      const { results, reports = [], marks = [] } = getInputs();
       drawAnalysisOverlay(ctx, cs, results);
       drawSetupReports(ctx, cs, reports);
+      drawSessionMarks(ctx, cs, marks);
     },
   };
 }
@@ -258,6 +266,32 @@ export function drawSetupReports(
     ctx.fillText(point.label, x + 6, y - 6);
   }
 
+  ctx.restore();
+}
+
+/** Vertical line at a session start. `time` is a UTC bar open. */
+export function drawSessionMarks(
+  ctx: OverlayCanvas,
+  cs: OverlayCoords,
+  marks: readonly SessionMark[],
+): void {
+  if (marks.length === 0) return;
+  const plot = cs.getPlotArea();
+  ctx.save();
+  ctx.font = "12px sans-serif";
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "#d29922";
+  ctx.fillStyle = "#d29922";
+  ctx.textAlign = "left";
+  for (const mark of marks) {
+    const x = cs.timeToX(toEast8TimeString(mark.time));
+    if (!Number.isFinite(x)) continue;
+    ctx.beginPath();
+    ctx.moveTo(x, plot.y);
+    ctx.lineTo(x, plot.y + plot.height);
+    ctx.stroke();
+    ctx.fillText(mark.label, x + 4, plot.y + 14);
+  }
   ctx.restore();
 }
 

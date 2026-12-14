@@ -1,18 +1,26 @@
 import { EventEmitter } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { emptyMonitorJournal, type MonitorJournalFile } from "../../src/page/monitorJournal.js";
+import { openMonitorDb } from "../../src/page/monitorDb.js";
+import type { MonitorSessionFile } from "../../src/page/monitorJournal.js";
 import { handleMonitorHttp } from "../../src/page/monitorMiddleware.js";
-import { MonitorRunner, type MonitorBarBatch, type MonitorSessionRequest } from "../../src/page/monitorRunner.js";
+import { MonitorRunner, type MonitorBarBatch, type MonitorFetchBars, type MonitorSessionRequest } from "../../src/page/monitorRunner.js";
+import { MonitorSessionHub } from "../../src/page/monitorSessions.js";
 import type { Bar } from "../../src/types/bars.js";
 import type { SetupReport, SetupTrade } from "../../src/utils/setupMeasure.js";
 
 const NOW = 1_000;
 const request: MonitorSessionRequest = {
+  name: "gold",
   symbol: "XAUUSD",
   timeframe: "M5",
   measureIds: ["measureSecondEntry"],
   options: { entryCount: 1, judges: ["judgeDoji"] },
+  startingCapital: 10_000,
+  maxRiskRatio: 0.01,
 };
 
 function bar(time: number, close = 1): Bar {
@@ -64,33 +72,31 @@ function report(rows: SetupTrade[]): SetupReport {
 
 function runnerFor(options: {
   batches: MonitorBarBatch[];
-  journal?: MonitorJournalFile;
-  review?: (bars: readonly Bar[]) => SetupReport[];
+  review?: (bars: readonly Bar[], measureIds: readonly string[]) => SetupReport[];
 }) {
-  const writes: MonitorJournalFile[] = [];
+  const writes: MonitorSessionFile[] = [];
   const reviews: Bar[][] = [];
+  const queries: Parameters<MonitorFetchBars>[0][] = [];
   let fetchCount = 0;
   const runner = new MonitorRunner({
     intervalMs: 60_000,
     now: () => NOW,
+    createId: () => "session-1",
     fetchBars: async (query) => {
+      queries.push(query);
       const batch = options.batches[Math.min(fetchCount, options.batches.length - 1)];
       fetchCount += 1;
-      if (query.from !== undefined) {
-        return { data: [bar(query.from, 5)] };
-      }
       return batch ?? { data: [] };
     },
-    review: async (bars) => {
+    review: async (bars, measureIds) => {
       reviews.push(bars.map((item) => ({ ...item })));
-      return options.review ? options.review(bars) : [];
+      return options.review ? options.review(bars, measureIds) : [];
     },
-    readJournal: async () => options.journal ?? emptyMonitorJournal("XAUUSD", "M5"),
-    writeJournal: async (journal) => {
-      writes.push(structuredClone(journal));
+    writeSession: async (session) => {
+      writes.push(structuredClone(session));
     },
   });
-  return { runner, reviews, writes, fetches: () => fetchCount };
+  return { runner, reviews, writes, queries, fetches: () => fetchCount };
 }
 
 async function firstBars(runner: MonitorRunner) {
@@ -115,7 +121,7 @@ describe("MonitorRunner", () => {
   });
 
   it("reviews closed bars and skips the same close", async () => {
-    const { runner, reviews } = runnerFor({
+    const { runner, reviews, queries } = runnerFor({
       batches: [
         { data: [bar(0), bar(300), bar(900, 1)], source: "mt5" },
         { data: [bar(300), bar(900, 2)], source: "mt5" },
@@ -123,6 +129,7 @@ describe("MonitorRunner", () => {
     });
     open.push(runner);
     await firstBars(runner);
+    expect(queries[0]).toMatchObject({ from: 900 - 500 * 300, to: NOW });
     expect(reviews).toHaveLength(1);
     expect(reviews[0]?.map((item) => item.time)).toEqual([0, 300]);
     runner.releaseWait();
@@ -167,58 +174,104 @@ describe("MonitorRunner", () => {
     expect(runner.snapshot().journal?.deleted).toHaveLength(1);
   });
 
-  it("backfills bars older than the latest fetch", async () => {
-    const journal = emptyMonitorJournal("XAUUSD", "M5");
-    journal.trades = [
-      {
-        key: "measureSecondEntry|high1|1970-01-01T00:00:10Z|up",
-        functionId: "measureSecondEntry",
-        trade: trade("1970-01-01T00:00:10Z"),
-      },
-    ];
-    const seenFrom: number[] = [];
-    const runner = new MonitorRunner({
-      intervalMs: 60_000,
-      now: () => NOW,
-      fetchBars: async (query) => {
-        if (query.from !== undefined) {
-          seenFrom.push(query.from);
-          return { data: [bar(query.from)], source: "mt5" };
-        }
-        return { data: [bar(300), bar(900)], source: "mt5" };
-      },
-      review: async () => [],
-      readJournal: async () => journal,
-      writeJournal: async () => undefined,
+  it("drops a signal that formed before the detection bar", async () => {
+    const { runner } = runnerFor({
+      batches: [{ data: [bar(0), bar(300)], source: "mt5" }],
+      review: () => [report([trade("1970-01-01T00:00:00Z")])],
     });
     open.push(runner);
     await firstBars(runner);
-    expect(seenFrom).toEqual([10]);
-    expect(runner.snapshot().bars[0]?.time).toBe(10);
+    expect(runner.snapshot().journal?.trades).toEqual([]);
+    expect(runner.snapshot().session?.detectFrom).toBe("1970-01-01T00:15:00Z");
   });
 });
 
-describe("monitor session http", () => {
-  const open: MonitorRunner[] = [];
+const httpHubs: MonitorSessionHub[] = [];
+const httpRoots: string[] = [];
 
-  afterEach(() => {
-    for (const runner of open.splice(0)) runner.stop();
+async function hubFor(batches: MonitorBarBatch[]) {
+  const root = await mkdtemp(path.join(tmpdir(), "monitor-hub-"));
+  httpRoots.push(root);
+  const db = openMonitorDb(root);
+  const queries: Parameters<MonitorFetchBars>[0][] = [];
+  let fetchCount = 0;
+  let nextId = 0;
+  const hub = new MonitorSessionHub({
+    db,
+    now: () => NOW,
+    createRunner: () =>
+      new MonitorRunner({
+        intervalMs: 60_000,
+        now: () => NOW,
+        createId: () => {
+          nextId += 1;
+          return `session-${nextId}`;
+        },
+        fetchBars: async (query) => {
+          queries.push(query);
+          const batch = batches[Math.min(fetchCount, batches.length - 1)];
+          fetchCount += 1;
+          return batch ?? { data: [] };
+        },
+        review: async () => [],
+        writeSession: async (session) => {
+          db.saveSession(session, { status: "running" });
+        },
+      }),
+  });
+  httpHubs.push(hub);
+  return { hub, queries };
+}
+
+describe("monitor session http", () => {
+  afterEach(async () => {
+    await Promise.all(httpHubs.splice(0).map((hub) => hub.close()));
+    await Promise.all(httpRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
-  it("pushes a snapshot and stops without dropping the loop on stream close", async () => {
-    const { runner } = runnerFor({
-      batches: [{ data: [bar(0), bar(300)], source: "mt5" }],
-    });
-    open.push(runner);
+  it("keeps the session running when the stream closes", async () => {
+    const { hub, queries } = await hubFor([{ data: [bar(0), bar(300)], source: "mt5" }]);
     const req = new EventEmitter() as IncomingMessage;
     req.method = "POST";
     req.url = "/api/monitor/session";
     const res = jsonResponse();
-    const handled = handleMonitorHttp(req, res, { runner });
-    req.emit("data", JSON.stringify(request));
+    const handled = handleMonitorHttp(req, res, { hub });
+    req.emit("data", JSON.stringify({ ...request, maxRiskPercent: 1 }));
     req.emit("end");
     await handled;
-    expect(res.json()).toEqual({ running: true });
+    const started = res.json() as { id: string; name: string; running: boolean };
+    expect(started).toMatchObject({ name: "gold", running: true });
+
+    const listReq = new EventEmitter() as IncomingMessage;
+    listReq.method = "GET";
+    listReq.url = "/api/monitor/sessions";
+    const listRes = jsonResponse();
+    await handleMonitorHttp(listReq, listRes, { hub });
+    const listed = listRes.json() as {
+      sessions: { id: string; name: string; summary: { count: number } }[];
+    };
+    expect(listed.sessions[0]).toMatchObject({
+      id: started.id,
+      name: "gold",
+      summary: { count: 0 },
+    });
+
+    const detailReq = new EventEmitter() as IncomingMessage;
+    detailReq.method = "GET";
+    detailReq.url = `/api/monitor/sessions/${started.id}`;
+    const detailRes = jsonResponse();
+    await handleMonitorHttp(detailReq, detailRes, { hub });
+    expect(detailRes.json()).toMatchObject({ id: started.id, detectFrom: "1970-01-01T00:15:00Z" });
+
+    const patchReq = new EventEmitter() as IncomingMessage;
+    patchReq.method = "PATCH";
+    patchReq.url = "/api/monitor/session";
+    const patchRes = jsonResponse();
+    const patched = handleMonitorHttp(patchReq, patchRes, { hub });
+    patchReq.emit("data", JSON.stringify({ id: started.id, measureIds: [] }));
+    patchReq.emit("end");
+    await patched;
+    expect(hub.snapshot().sessions[0]?.measureIds).toEqual([]);
 
     const streamReq = new EventEmitter() as IncomingMessage;
     streamReq.method = "GET";
@@ -234,20 +287,22 @@ describe("monitor session http", () => {
       end: vi.fn(),
       on: vi.fn(),
     } as unknown as ServerResponse;
-    handleMonitorHttp(streamReq, streamRes, { runner });
+    handleMonitorHttp(streamReq, streamRes, { hub });
     await vi.waitUntil(() => chunks.some((chunk) => chunk.includes("mt5 · 2 根")));
+    streamReq.emit("close");
+    expect(hub.snapshot().sessions).toHaveLength(1);
+    expect(queries[0]).toMatchObject({ from: 900 - 500 * 300, to: NOW });
 
     const stopReq = new EventEmitter() as IncomingMessage;
     stopReq.method = "DELETE";
-    stopReq.url = "/api/monitor/session";
+    stopReq.url = `/api/monitor/session?id=${started.id}`;
     const stopRes = jsonResponse();
-    const stopped = handleMonitorHttp(stopReq, stopRes, { runner });
+    const stopped = handleMonitorHttp(stopReq, stopRes, { hub });
     stopReq.emit("end");
     await stopped;
     expect(stopRes.json()).toEqual({ running: false });
-    expect(chunks.some((chunk) => chunk.includes("已停止"))).toBe(true);
-    streamReq.emit("close");
-    expect(runner.snapshot().running).toBe(false);
+    expect(hub.snapshot().sessions).toEqual([]);
+    expect(hub.list()[0]).toMatchObject({ id: started.id, status: "stopped" });
   });
 });
 

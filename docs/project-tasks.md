@@ -353,6 +353,13 @@ No Linear parent for the original page. Later server work is [JIU-333](https://l
 | mt5-server-clock | Store MT5 bar times as real UTC | done | [JIU-334](https://linear.app/jiuong/issue/JIU-334) tracks it here; code is in `D:/code/services/mt5`. Tip uses `copy_rates_from_pos`. Offset is the nearest whole hour of tick time minus `time.time()`. Chart labels stay Beijing time |
 | monitor-server-push | Pull and analyze in the dev server, push snapshots | done | [JIU-335](https://linear.app/jiuong/issue/JIU-335). One session. Hide or close does not stop it. Stop or server exit does |
 | monitor-review-worker | Bundle the review worker so Node 22 can load it | done | `--import tsx` does not map `.js` imports to `.ts` inside worker threads on Node 22.19. First scan bundles `monitorReviewWorker.ts` and runs that file. Linear unavailable |
+| monitor-session-account | Persist a session id, starting capital, and per-trade risk | done | `testdata/monitor/sessions/<id>.json`. Equity is capital plus closed cash PnL. Position size freezes at fill so the initial stop loses equity times the ratio. Linear unavailable |
+| monitor-detect-from | Use 500 bars before the current bar as context only | done | Signals earlier than that bar's open are not booked. Later polls append. Linear unavailable |
+| monitor-judge-epoch | Apply judge edits from the current bar | done | Open trades keep the options they were accepted with. A second edit on the same forming bar replaces that epoch. Entry and exit events record the measure and judges. Linear unavailable |
+| monitor-session-name | Name a session and show the East-8 start time | done | [JIU-337](https://linear.app/jiuong/issue/JIU-337). Overview is `name · 开始 YYYY-MM-DD HH:mm · 权益`. Chart draws a vertical line at `detectFrom` |
+| monitor-session-db | Store sessions, trades, and summaries in SQLite | done | `testdata/monitor/monitor.db` via `node:sqlite`. Replaces `sessions/<id>.json`. Stopped sessions stay listed. Linear create was skipped |
+| monitor-session-hub | Run more than one monitor session | done | [JIU-338](https://linear.app/jiuong/issue/JIU-338). `MonitorSessionHub`. Start does not stop the others. SSE sends only running snapshots. Stop, patch, and delete take a session id. Each session still loads 500 bars before its own `detectFrom` |
+| monitor-session-drawer | Session list over the chart, one shared table | done | [JIU-339](https://linear.app/jiuong/issue/JIU-339). Right-edge overlay on `#chart-host`. Expand and collapse do not resize the chart or the trade table. Selecting a session swaps marks and rows |
 
 Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
 

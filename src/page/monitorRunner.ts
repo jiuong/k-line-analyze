@@ -1,27 +1,32 @@
-import { loadBarsForQuery } from "./barsHandler.js";
+import { randomUUID } from "node:crypto";
 import { closedBars } from "./closedBars.js";
 import {
   MONITOR_BAR_COUNT,
   MONITOR_POLL_MS,
   MonitorJournalError,
+  applyMonitorScans,
   assertMonitorName,
-  deleteMonitorTrade,
-  mergeMonitorJournal,
+  assertSessionId,
+  assertSessionName,
+  createMonitorSession,
+  deleteSessionTrade,
+  pushMonitorEpoch,
+  sessionEquity,
+  sessionToJournal,
   type MonitorJournalFile,
+  type MonitorScanBatch,
+  type MonitorSessionFile,
 } from "./monitorJournal.js";
-import { reviewMonitorBars } from "./monitorReview.js";
-import { readMonitorJournal, writeMonitorJournal } from "./monitorStore.js";
 import type { ReviewRunOptions } from "./reviewModel.js";
 import {
   closedScanChanged,
   closedScanKey,
-  earliestMarkUnix,
   mergeSessionBars,
   type ClosedScanKey,
 } from "./sessionBars.js";
 import { isScoreFunctionId, isScoreJudgeId, assertScoreTarget } from "../strategy/scoreCatalog.js";
 import type { ScoreJudgeId } from "../strategy/scoreCatalog.js";
-import type { Bar, TimeFrame } from "../types/bars.js";
+import { timeframeSeconds, type Bar, type TimeFrame } from "../types/bars.js";
 import type { SetupReport } from "../utils/setupMeasure.js";
 import { toTimeString } from "../utils/time.js";
 import { isTakeProfitName } from "../utils/takeProfit.js";
@@ -37,10 +42,23 @@ export class MonitorSessionError extends Error {
 }
 
 export type MonitorSessionRequest = {
+  name: string;
   symbol: string;
   timeframe: TimeFrame;
   measureIds: string[];
   options: ReviewRunOptions;
+  startingCapital: number;
+  maxRiskRatio: number;
+};
+
+export type MonitorSessionView = {
+  id: string;
+  name: string;
+  startedAt: string;
+  startingCapital: number;
+  maxRiskRatio: number;
+  detectFrom: string;
+  equity: number;
 };
 
 export type MonitorSnapshot = {
@@ -51,6 +69,7 @@ export type MonitorSnapshot = {
   options: ReviewRunOptions;
   bars: Bar[];
   journal: MonitorJournalFile | null;
+  session: MonitorSessionView | null;
   status: string;
 };
 
@@ -78,10 +97,10 @@ export type MonitorReviewFn = (
 export type MonitorRunnerDeps = {
   fetchBars: MonitorFetchBars;
   review: MonitorReviewFn;
-  readJournal: (symbol: string, timeframe: TimeFrame) => Promise<MonitorJournalFile>;
-  writeJournal: (journal: MonitorJournalFile) => Promise<void>;
+  writeSession: (session: MonitorSessionFile) => Promise<void>;
   now?: () => number;
   intervalMs?: number;
+  createId?: () => string;
 };
 
 export class MonitorRunner {
@@ -89,7 +108,7 @@ export class MonitorRunner {
   private generation = 0;
   private request: MonitorSessionRequest | undefined;
   private bars: Bar[] = [];
-  private journal: MonitorJournalFile | null = null;
+  private session: MonitorSessionFile | null = null;
   private scanKey: ClosedScanKey | undefined;
   private status = "未开始";
   private running = false;
@@ -110,7 +129,8 @@ export class MonitorRunner {
       measureIds: [...(request?.measureIds ?? [])],
       options: request?.options ?? {},
       bars: this.bars.map((bar) => ({ ...bar })),
-      journal: this.journal ? structuredClone(this.journal) : null,
+      journal: this.session ? sessionToJournal(this.session) : null,
+      session: this.session ? sessionView(this.session) : null,
       status: this.status,
     };
   }
@@ -127,17 +147,35 @@ export class MonitorRunner {
     const generation = this.generation;
     this.wake?.();
     this.request = {
+      name: request.name,
       symbol: request.symbol,
       timeframe: request.timeframe,
       measureIds: [...request.measureIds],
       options: request.options,
+      startingCapital: request.startingCapital,
+      maxRiskRatio: request.maxRiskRatio,
     };
     this.bars = [];
     this.scanKey = undefined;
-    this.journal = await this.deps.readJournal(request.symbol, request.timeframe);
+    const now = this.now();
+    const detectFrom = toTimeString(barOpenUnix(now, request.timeframe));
+    this.session = createMonitorSession({
+      id: this.deps.createId ? this.deps.createId() : randomUUID(),
+      name: request.name,
+      startedAt: toTimeString(now),
+      symbol: request.symbol,
+      timeframe: request.timeframe,
+      startingCapital: request.startingCapital,
+      maxRiskRatio: request.maxRiskRatio,
+      detectFrom,
+      measureIds: request.measureIds,
+      options: request.options,
+    });
     if (this.generation !== generation) return;
     this.running = true;
     this.status = "读取K线…";
+    await this.persist();
+    if (this.generation !== generation) return;
     this.publish();
     void this.loop(generation);
   }
@@ -149,6 +187,11 @@ export class MonitorRunner {
     this.status = "已停止";
     this.wake?.();
     this.publish();
+  }
+
+  /** Wait until the session file write that already started has finished. */
+  settled(): Promise<void> {
+    return this.writeQueue;
   }
 
   update(measureIds: readonly string[], options: ReviewRunOptions): void {
@@ -163,10 +206,10 @@ export class MonitorRunner {
   }
 
   async deleteTrade(key: string): Promise<void> {
-    if (!this.running || !this.journal) {
+    if (!this.running || !this.session) {
       throw new MonitorSessionError(409, "monitor is not running");
     }
-    this.journal = deleteMonitorTrade(this.journal, key);
+    this.session = deleteSessionTrade(this.session, key);
     await this.persist();
     this.publish();
   }
@@ -203,31 +246,34 @@ export class MonitorRunner {
     if (!this.running || !request || this.generation !== generation) return;
     try {
       const now = this.now();
-      const payload = await this.deps.fetchBars({
-        symbol: request.symbol,
-        timeframe: request.timeframe,
-        count: MONITOR_BAR_COUNT,
-        refresh: true,
-      });
-      if (this.generation !== generation || !this.request) return;
-      let incoming = payload.data;
-      if (this.bars.length === 0 && this.journal && this.journal.trades.length > 0) {
-        const earliest = earliestMarkUnix(this.journal.trades);
-        const first = incoming[0]?.time;
-        if (earliest !== undefined && first !== undefined && earliest < first) {
-          const older = await this.deps.fetchBars({
-            symbol: request.symbol,
-            timeframe: request.timeframe,
-            from: earliest,
-            to: now,
-          });
-          if (this.generation !== generation) return;
-          incoming = mergeSessionBars(older.data, incoming);
-        }
-      }
-      if (this.generation !== generation || !this.request) return;
-      this.bars = mergeSessionBars(this.bars, incoming);
+      const book = this.session;
+      if (!book) return;
+      const opened = barOpenUnix(now, request.timeframe);
+      const payload =
+        this.bars.length === 0
+          ? await this.deps.fetchBars({
+              symbol: request.symbol,
+              timeframe: request.timeframe,
+              from: opened - MONITOR_BAR_COUNT * timeframeSeconds(request.timeframe),
+              to: now,
+              refresh: true,
+            })
+          : await this.deps.fetchBars({
+              symbol: request.symbol,
+              timeframe: request.timeframe,
+              count: MONITOR_BAR_COUNT,
+              refresh: true,
+            });
+      if (this.generation !== generation || !this.request || !this.session) return;
+      this.bars = mergeSessionBars(this.bars, payload.data);
       const active = this.request;
+      this.session = pushMonitorEpoch(
+        this.session,
+        toTimeString(opened),
+        active.measureIds,
+        active.options,
+        toTimeString(now),
+      );
       const closed = closedBars(this.bars, active.timeframe, now);
       const optionsKey = sessionOptionsKey(active.measureIds, active.options);
       const nextKey = closedScanKey(closed, optionsKey);
@@ -242,20 +288,27 @@ export class MonitorRunner {
         active.measureIds.length === 0 || closed.length === 0
           ? []
           : await this.deps.review(closed, active.measureIds, active.options);
-      if (this.generation !== generation || !this.request || !this.journal) return;
+      if (this.generation !== generation || !this.request || !this.session) return;
       const currentKey = sessionOptionsKey(this.request.measureIds, this.request.options);
       if (currentKey !== optionsKey) {
         this.status = statusLine(payload, this.bars.length);
         this.publish();
         return;
       }
-      const windowStart = closed[0] ? toTimeString(closed[0].time) : undefined;
-      const nextJournal = mergeMonitorJournal(this.journal, reports, {
-        enabledIds: active.measureIds,
-        ...(windowStart !== undefined ? { windowStart } : {}),
+      const frozen = await this.frozenReviews(closed, active, generation);
+      if (frozen === undefined || this.generation !== generation || !this.session) return;
+      const epoch = this.session.epochs[this.session.epochs.length - 1];
+      const nextSession = applyMonitorScans(this.session, {
+        currentFrom: epoch?.from ?? book.detectFrom,
+        current: {
+          measureIds: active.measureIds,
+          options: active.options,
+          reports,
+        },
+        frozen,
       });
-      const changed = journalSignature(nextJournal) !== journalSignature(this.journal);
-      this.journal = nextJournal;
+      const changed = sessionSignature(nextSession) !== sessionSignature(this.session);
+      this.session = nextSession;
       if (changed) await this.persist();
       if (this.generation !== generation) return;
       this.scanKey = nextKey;
@@ -268,11 +321,43 @@ export class MonitorRunner {
     }
   }
 
+  private async frozenReviews(
+    closed: readonly Bar[],
+    active: MonitorSessionRequest,
+    generation: number,
+  ): Promise<MonitorScanBatch[] | undefined> {
+    const session = this.session;
+    if (!session) return [];
+    const groups = new Map<string, { measureIds: string[]; options: ReviewRunOptions }>();
+    for (const row of session.trades) {
+      if (row.trade.outcome === "win" || row.trade.outcome === "loss") continue;
+      if (session.deleted.includes(row.key)) continue;
+      const options = row.options ?? {};
+      const same =
+        sessionOptionsKey([row.functionId], options) ===
+          sessionOptionsKey([row.functionId], active.options) &&
+        active.measureIds.includes(row.functionId);
+      if (same) continue;
+      const key = sessionOptionsKey([], options);
+      const group = groups.get(key) ?? { measureIds: [], options };
+      if (!group.measureIds.includes(row.functionId)) group.measureIds.push(row.functionId);
+      groups.set(key, group);
+    }
+    const frozen: MonitorScanBatch[] = [];
+    for (const group of groups.values()) {
+      if (closed.length === 0 || group.measureIds.length === 0) continue;
+      const reports = await this.deps.review(closed, group.measureIds, group.options);
+      if (this.generation !== generation) return undefined;
+      frozen.push({ measureIds: group.measureIds, options: group.options, reports });
+    }
+    return frozen;
+  }
+
   private persist(): Promise<void> {
     const task = this.writeQueue.then(async () => {
-      const current = this.journal;
+      const current = this.session;
       if (!current) return;
-      await this.deps.writeJournal(current);
+      await this.deps.writeSession(current);
     });
     this.writeQueue = task.then(
       () => undefined,
@@ -291,31 +376,6 @@ export class MonitorRunner {
   }
 }
 
-export function createLiveMonitorRunner(storeRoot?: string): MonitorRunner {
-  return new MonitorRunner({
-    fetchBars: async (query) => {
-      const result = await loadBarsForQuery({
-        symbol: query.symbol,
-        timeframe: query.timeframe,
-        ...(query.count !== undefined ? { count: String(query.count) } : {}),
-        ...(query.from !== undefined ? { from: String(query.from) } : {}),
-        ...(query.to !== undefined ? { to: String(query.to) } : {}),
-        ...(query.refresh ? { refresh: "1" } : {}),
-      });
-      return {
-        data: result.data,
-        source: result.source,
-        meta: result.meta,
-      };
-    },
-    review: reviewMonitorBars,
-    readJournal: (symbol, timeframe) => readMonitorJournal(symbol, timeframe, storeRoot),
-    writeJournal: async (journal) => {
-      await writeMonitorJournal(journal, storeRoot);
-    },
-  });
-}
-
 export function parseMonitorSession(body: unknown): MonitorSessionRequest {
   const record = asRecord(body);
   const symbol = typeof record.symbol === "string" ? record.symbol.trim() : "";
@@ -325,11 +385,23 @@ export function parseMonitorSession(body: unknown): MonitorSessionRequest {
   );
   const measureIds = parseMeasureIds(record.measureIds);
   return {
+    name: assertSessionName(record.name),
     symbol,
     timeframe,
     measureIds,
     options: parseReviewOptions(measureIds, record),
+    startingCapital: parseCapital(record.startingCapital),
+    maxRiskRatio: parseRiskPercent(record.maxRiskPercent),
   };
+}
+
+export function parseMonitorSessionId(value: unknown): string {
+  try {
+    return assertSessionId(value);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new MonitorSessionError(400, message);
+  }
 }
 
 export function parseMonitorOptions(body: unknown): {
@@ -341,38 +413,75 @@ export function parseMonitorOptions(body: unknown): {
   return { measureIds, options: parseReviewOptions(measureIds, record) };
 }
 
-export function parseMonitorDelete(body: unknown): {
-  symbol: string;
-  timeframe: TimeFrame;
-  key: string;
+export function parseMonitorPatch(body: unknown): {
+  id: string;
+  measureIds: string[];
+  options: ReviewRunOptions;
 } {
   const record = asRecord(body);
-  const symbol = typeof record.symbol === "string" ? record.symbol.trim() : "";
-  const timeframe = assertMonitorName(
-    symbol,
-    typeof record.timeframe === "string" ? record.timeframe : "",
-  );
+  const next = parseMonitorOptions(body);
+  return { id: parseMonitorSessionId(record.id), ...next };
+}
+
+export function parseMonitorDelete(body: unknown): { id: string; key: string } {
+  const record = asRecord(body);
   if (typeof record.key !== "string" || record.key.trim() === "" || record.key.length > 200) {
     throw new MonitorSessionError(400, "key is invalid");
   }
-  return { symbol, timeframe, key: record.key };
+  return { id: parseMonitorSessionId(record.id), key: record.key };
 }
 
 function sessionOptionsKey(measureIds: readonly string[], options: ReviewRunOptions): string {
   return JSON.stringify({ measureIds, options });
 }
 
-function journalSignature(book: MonitorJournalFile): string {
-  const rows = book.trades.map((row) => [
-    row.key,
-    row.trade.outcome,
-    row.trade.activeStop,
-    row.trade.activeTarget,
-    row.trade.exit?.time ?? "",
-    row.trade.exit?.price ?? "",
-    row.trade.remainingSize,
-  ]);
-  return JSON.stringify({ rows, deleted: book.deleted });
+function sessionSignature(book: MonitorSessionFile): string {
+  return JSON.stringify({
+    epochs: book.epochs,
+    events: book.events,
+    deleted: book.deleted,
+    trades: book.trades.map((row) => ({
+      key: row.key,
+      judges: row.judges ?? [],
+      positionSize: row.positionSize ?? null,
+      outcome: row.trade.outcome,
+      activeStop: row.trade.activeStop,
+      activeTarget: row.trade.activeTarget,
+      exit: row.trade.exit ?? null,
+      remaining: row.trade.remainingSize,
+    })),
+  });
+}
+
+function sessionView(book: MonitorSessionFile): MonitorSessionView {
+  return {
+    id: book.id,
+    name: book.name,
+    startedAt: book.startedAt,
+    startingCapital: book.startingCapital,
+    maxRiskRatio: book.maxRiskRatio,
+    detectFrom: book.detectFrom,
+    equity: sessionEquity(book),
+  };
+}
+
+function barOpenUnix(now: number, timeframe: TimeFrame): number {
+  const span = timeframeSeconds(timeframe);
+  return Math.floor(now / span) * span;
+}
+
+function parseCapital(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || !(value > 0)) {
+    throw new MonitorSessionError(400, "startingCapital must be a finite number greater than 0");
+  }
+  return value;
+}
+
+function parseRiskPercent(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || !(value > 0) || value > 100) {
+    throw new MonitorSessionError(400, "maxRiskPercent must be greater than 0 and at most 100");
+  }
+  return value / 100;
 }
 
 function statusLine(payload: MonitorBarBatch, count: number): string {

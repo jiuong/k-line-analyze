@@ -3,9 +3,12 @@ import path from "node:path";
 import {
   MonitorJournalError,
   assertMonitorName,
+  assertSessionId,
   emptyMonitorJournal,
   parseMonitorBody,
+  parseMonitorSessionFile,
   type MonitorJournalFile,
+  type MonitorSessionFile,
 } from "./monitorJournal.js";
 
 export const DEFAULT_MONITOR_STORE_ROOT = path.join("testdata", "monitor");
@@ -53,6 +56,53 @@ export async function writeMonitorJournal(
 ): Promise<string> {
   const checked = parseMonitorBody(journal, journal.symbol, journal.timeframe);
   const file = monitorJournalPath(checked.symbol, checked.timeframe, storeRoot);
+  await mkdir(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  await writeFile(temp, `${JSON.stringify(checked, null, 2)}\n`, "utf8");
+  await rename(temp, file);
+  return file;
+}
+
+export function monitorSessionPath(
+  id: string,
+  storeRoot: string = DEFAULT_MONITOR_STORE_ROOT,
+): string {
+  assertSessionId(id);
+  const root = path.resolve(storeRoot, "sessions");
+  const file = path.join(root, `${id}.json`);
+  const relative = path.relative(root, file);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new MonitorJournalError(400, "session path escapes the store");
+  }
+  return file;
+}
+
+export async function readMonitorSession(
+  id: string,
+  storeRoot: string = DEFAULT_MONITOR_STORE_ROOT,
+): Promise<MonitorSessionFile> {
+  const file = monitorSessionPath(id, storeRoot);
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (err) {
+    if (isNotFound(err)) throw new MonitorJournalError(404, "session was not found");
+    throw new MonitorJournalError(500, "session could not be read");
+  }
+  try {
+    return parseMonitorSessionFile(JSON.parse(text) as unknown);
+  } catch (err) {
+    if (err instanceof MonitorJournalError) throw err;
+    throw new MonitorJournalError(500, "session could not be read");
+  }
+}
+
+export async function writeMonitorSession(
+  session: MonitorSessionFile,
+  storeRoot: string = DEFAULT_MONITOR_STORE_ROOT,
+): Promise<string> {
+  const checked = parseMonitorSessionFile(session);
+  const file = monitorSessionPath(checked.id, storeRoot);
   await mkdir(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
   await writeFile(temp, `${JSON.stringify(checked, null, 2)}\n`, "utf8");
