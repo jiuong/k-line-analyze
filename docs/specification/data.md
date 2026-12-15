@@ -119,6 +119,8 @@ Fixture paths may be absolute or relative to `process.cwd()`. Prefer `loadBars` 
 
 - Retrievable at least by `symbol + timeframe + time range` (or count window) via `barsFixtureFileName` / `barsStorePath`.
 - Target flow: **local hit → miss or explicit refresh → MT5 → write-back**.
+- `writeBarsFixture` writes a temp file in the same directory, then renames it over the target. A reader sees the previous complete fixture or the new one.
+- A fixture that is not valid JSON, or is missing `data` / `meta`, is a cache miss. The load continues to MT5. Identical in-flight loads of one query share one fetch and one write.
 - Offline: if MT5 is down and local data **covers** the query window, return local data. A range query joins every file of the same symbol and timeframe, then clips to `from`/`to`. The same open time keeps the newer pull. Count queries stay on the exact file. Joined files are not rewritten.
 
 ### Coverage (v1) — `barsCoverQuery`

@@ -30,6 +30,7 @@ Architecture: [`architecture/data.md`](architecture/data.md), [`architecture/ana
 | persist-local-bars | *(umbrella)* Product persist + read-through / offline | superseded | Split into `persist-store-schema`, `persist-coverage`, `persist-read-through`. Engine = JSON files |
 | persist-offline-sibling | Use another cache file when MT5 is down | done | A range query joins same-symbol, same-timeframe files when no single file covers the window. Linear unavailable |
 | mt5-fetch-timeout | Abort MT5 bars after 5s | done | `fetchBarsWithMeta` uses `AbortSignal.timeout`. Timeout falls through to covering cache. Linear unavailable |
+| bars-cache-replace | Keep the bars cache readable while it is refreshed | done | [JIU-342](https://linear.app/jiuong/issue/JIU-342). Rename a temp file over the fixture. Invalid JSON is a miss and still calls MT5. Identical in-flight loads share one fetch |
 
 Order: `persist-store-schema` → `persist-coverage` → `persist-read-through` → `persist-offline-sibling` → `mt5-fetch-timeout`.
 

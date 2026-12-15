@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   BarsApiResponse,
@@ -42,6 +43,8 @@ function assertEnvelope(envelope: BarsApiResponse | BarsFixtureFile): void {
 /**
  * Write a `BarsFixtureFile` to disk. `target` is either an absolute/relative
  * file path or `FetchBarsParams` (resolved under `storeRoot`).
+ * The bytes land in a temp file in the same directory, then replace the target.
+ * A reader never sees a half-written fixture.
  * Returns the absolute path written.
  */
 export async function writeBarsFixture(
@@ -70,6 +73,13 @@ export async function writeBarsFixture(
   };
 
   await mkdir(path.dirname(outPath), { recursive: true });
-  await writeFile(outPath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
+  const tmpPath = `${outPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    await writeFile(tmpPath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
+    await rename(tmpPath, outPath);
+  } catch (err) {
+    await rm(tmpPath, { force: true });
+    throw err;
+  }
   return outPath;
 }

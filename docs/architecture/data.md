@@ -94,10 +94,10 @@ Endpoint and parameter detail: [specification § MT5 service calls](../specifica
 | MT5 client | [`src/data/fetchBars.ts`](../../src/data/fetchBars.ts) | HTTP GET, errors, `barsFixtureFileName` |
 | Fixture readers | [`src/data/loadBarsFixture.ts`](../../src/data/loadBarsFixture.ts) | Load `Bar[]` or full fixture from disk |
 | Bar guards | [`src/data/barGuards.ts`](../../src/data/barGuards.ts) | Shared `isBar` |
-| Local store write | [`src/data/barsStore.ts`](../../src/data/barsStore.ts) | `barsStorePath`, `writeBarsFixture` |
+| Local store write | [`src/data/barsStore.ts`](../../src/data/barsStore.ts) | `barsStorePath`, `writeBarsFixture` replaces the file by rename |
 | Pull CLI | [`scripts/pull-bars.ts`](../../scripts/pull-bars.ts) | Fetch + `writeBarsFixture` |
 | Coverage | [`src/data/barsCoverage.ts`](../../src/data/barsCoverage.ts) | `barsCoverQuery` (endpoint rules) |
-| Read-through | [`src/data/loadBars.ts`](../../src/data/loadBars.ts) | `loadBars` / `loadBarsWithMeta`; clips the range window; `to` without `from` gets a 100-bar lookback `from` |
+| Read-through | [`src/data/loadBars.ts`](../../src/data/loadBars.ts) | `loadBars` / `loadBarsWithMeta`; an unreadable fixture is a miss; identical in-flight loads share one call; clips the range window; `to` without `from` gets a 100-bar lookback `from` |
 
 ```mermaid
 flowchart TB

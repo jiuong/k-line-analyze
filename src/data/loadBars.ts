@@ -45,7 +45,45 @@ async function tryReadLocal(
   } catch {
     return null;
   }
-  return loadBarsFixtureFile(filePath);
+  try {
+    return await loadBarsFixtureFile(filePath);
+  } catch (err) {
+    if (isUnusableFixture(err)) return null;
+    throw err;
+  }
+}
+
+function isUnusableFixture(err: unknown): boolean {
+  return err instanceof Error && /bars fixture/i.test(err.message);
+}
+
+const inflight = new Map<string, Promise<LoadBarsResult>>();
+const fetchIds = new WeakMap<object, number>();
+let fetchSeq = 0;
+
+function flightKey(params: FetchBarsParams, options: LoadBarsOptions): string {
+  const query = rangeQueryForLoad(params);
+  return JSON.stringify({
+    symbol: query.symbol,
+    timeframe: query.timeframe,
+    from: query.from ?? null,
+    to: query.to ?? null,
+    count: query.count ?? null,
+    refresh: options.refresh === true,
+    storeRoot: path.resolve(options.storeRoot ?? DEFAULT_BARS_STORE_ROOT),
+    baseUrl: options.baseUrl ?? "",
+    timeoutMs: options.timeoutMs ?? null,
+    fetch: fetchImplId(options.fetchImpl),
+  });
+}
+
+function fetchImplId(fetchImpl: LoadBarsOptions["fetchImpl"]): number {
+  if (fetchImpl === undefined) return 0;
+  const known = fetchIds.get(fetchImpl);
+  if (known !== undefined) return known;
+  fetchSeq += 1;
+  fetchIds.set(fetchImpl, fetchSeq);
+  return fetchSeq;
 }
 
 /**
@@ -108,10 +146,25 @@ function windowedResult(
  * covering local data when available. A range query may join every file of the
  * same symbol and timeframe. Range results keep `from <= time <= to`. Count mode
  * is not clipped and does not borrow another file.
+ * An unreadable fixture is a miss. Identical in-flight calls share one fetch and one write.
  */
-export async function loadBarsWithMeta(
+export function loadBarsWithMeta(
   params: FetchBarsParams,
   options: LoadBarsOptions = {},
+): Promise<LoadBarsResult> {
+  const key = flightKey(params, options);
+  const existing = inflight.get(key);
+  if (existing) return existing;
+  const flight = loadBarsOnce(params, options).finally(() => {
+    if (inflight.get(key) === flight) inflight.delete(key);
+  });
+  inflight.set(key, flight);
+  return flight;
+}
+
+async function loadBarsOnce(
+  params: FetchBarsParams,
+  options: LoadBarsOptions,
 ): Promise<LoadBarsResult> {
   const query = rangeQueryForLoad(params);
   const filePath = barsStorePath(query, options.storeRoot);

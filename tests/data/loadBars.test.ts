@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -78,6 +78,57 @@ describe("loadBars read-through", () => {
     });
     expect(second.source).toBe("local");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("invalid fixture JSON still fetches MT5", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    const file = barsStorePath(params, root);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "{ not json", "utf8");
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify(remoteBody), { status: 200 }),
+    );
+
+    const result = await loadBarsWithMeta(params, {
+      storeRoot: root,
+      refresh: true,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(result.source).toBe("mt5");
+    expect(result.data[0]!.close).toBe(2);
+    const saved = await loadBarsFixtureFile(file);
+    expect(saved.data[0]!.close).toBe(2);
+  });
+
+  it("shares one MT5 call across identical in-flight loads", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kline-rt-"));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchImpl = vi.fn(async () => {
+      await gate;
+      return new Response(JSON.stringify(remoteBody), { status: 200 });
+    });
+    const options = {
+      storeRoot: root,
+      refresh: true,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      baseUrl: "http://127.0.0.1:8000/api/v1",
+    };
+    const pending = Promise.all([
+      loadBarsWithMeta(params, options),
+      loadBarsWithMeta(params, options),
+    ]);
+    await vi.waitUntil(() => fetchImpl.mock.calls.length === 1);
+    release();
+    const [first, second] = await pending;
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(first.data).toEqual(second.data);
+    expect(first.source).toBe("mt5");
   });
 
   it("refresh forces MT5 even when local covers", async () => {

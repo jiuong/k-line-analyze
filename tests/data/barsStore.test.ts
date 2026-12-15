@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -63,6 +63,25 @@ describe("barsStore", () => {
     });
     const loaded = await loadBarsFixtureFile(file);
     expect(loaded.pulledAt).toBe("2024-01-01T00:00:00Z");
+  });
+
+  it("overlapping writes leave one complete fixture and no temp file", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kline-store-"));
+    const file = path.join(dir, "bars.json");
+    const other = {
+      data: [{ time: 1704067200, open: 3, high: 3, low: 3, close: 9 }],
+      meta: { symbol: "EURUSD", timeframe: "H1" as const, count: 1 },
+      pulledAt: "2024-06-01T00:00:00Z",
+    };
+    await Promise.all([
+      writeBarsFixture(file, { ...sampleEnvelope, pulledAt: "2024-01-01T00:00:00Z" }),
+      writeBarsFixture(file, other),
+    ]);
+    const loaded = await loadBarsFixtureFile(file);
+    expect([1.5, 9]).toContain(loaded.data[0]!.close);
+    expect(loaded.data).toHaveLength(1);
+    const names = await readdir(dir);
+    expect(names.filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   it("rejects invalid envelope", async () => {
