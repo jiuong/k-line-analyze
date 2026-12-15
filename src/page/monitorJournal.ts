@@ -585,8 +585,9 @@ export function createMonitorSession(input: {
 }
 
 /**
- * Record an options change. The same bar keeps one epoch, so repeated edits
- * before that bar closes leave only the latest judges.
+ * Record an options change. The same measures and options keep the existing
+ * epoch, so a later bar does not move its start. The same bar keeps one epoch,
+ * and repeated edits before that bar closes leave only the latest judges.
  */
 export function pushMonitorEpoch(
   session: MonitorSessionFile,
@@ -601,7 +602,7 @@ export function pushMonitorEpoch(
     options: copyOptions(options),
   };
   const last = session.epochs[session.epochs.length - 1];
-  if (last !== undefined && epochSame(last, epoch)) return session;
+  if (last !== undefined && epochSame(last, epoch)) return keepEpochStart(session);
   const epochs = session.epochs.map((item) => ({
     ...item,
     measureIds: [...item.measureIds],
@@ -901,9 +902,31 @@ function optionsEqual(left: ReviewRunOptions, right: ReviewRunOptions): boolean 
   return JSON.stringify(copyOptions(left)) === JSON.stringify(copyOptions(right));
 }
 
+/** Drop later copies of the same options so the start stays on the first of that run. */
+function keepEpochStart(session: MonitorSessionFile): MonitorSessionFile {
+  const epochs = session.epochs;
+  const last = epochs[epochs.length - 1];
+  if (last === undefined) return session;
+  let start = epochs.length - 1;
+  while (start > 0 && epochSame(epochs[start - 1]!, last)) start -= 1;
+  if (start === epochs.length - 1) return session;
+  const kept = epochs.slice(0, start + 1).map((item) => ({
+    ...item,
+    measureIds: [...item.measureIds],
+    options: copyOptions(item.options),
+  }));
+  const froms = new Set(kept.map((item) => item.from));
+  return {
+    ...session,
+    epochs: kept,
+    events: session.events
+      .filter((event) => event.kind !== "judges" || froms.has(event.fromBar))
+      .map((event) => ({ ...event })),
+  };
+}
+
 function epochSame(left: MonitorEpoch, right: MonitorEpoch): boolean {
   return (
-    left.from === right.from &&
     JSON.stringify(left.measureIds) === JSON.stringify(right.measureIds) &&
     optionsEqual(left.options, right.options)
   );

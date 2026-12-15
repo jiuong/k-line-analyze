@@ -1,6 +1,6 @@
 # live-monitor
 
-Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`.
+Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`, `monitor-epoch-start`.
 
 页面：[`web/monitor.html`](../../web/monitor.html)。纸面监控，不下单。拉取和分析在开发服务进程里。可以同时跑多路命名会话。页面隐藏或关闭后，进行中的会话仍继续，直到点「停止」或开发服务退出。退出后这些会话标成已停止，下次启动不自动恢复轮询。
 
@@ -22,7 +22,7 @@ Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-
 
 每笔成交写一条 `entry` 事件，平仓写一条 `exit` 事件，都带 `functionId` 和该笔入场时的 judge。已平仓记录不再改写。扫描里消失的信号也不删除。
 
-judge、次数和止盈在开始前可以随时改。开始后写入 epoch，只从当前这根 K 的开盘时间起作用于新信号，并且只改当前选中、仍在跑的那一路。进行中的单继续用它入场时的选项复盘到离场。同一根未收盘 K 上连续修改只保留最后一次。服务退出仍停止轮询。会话列表留在数据库里，包含已停止的会话。
+judge、次数和止盈在开始前可以随时改。启动时的 epoch 起点是启动那根 K 的开盘时间。之后形态和选项不变时，新 K 不另开 epoch，起点停在这根 K。开始后改这些选项，才从当时这根 K 的开盘时间另开 epoch，并且只改当前选中、仍在跑的那一路。进行中的单继续用它入场时的选项复盘到离场。同一根未收盘 K 上连续修改只保留最后一次。服务退出仍停止轮询。会话列表留在数据库里，包含已停止的会话。
 
 `GET /api/monitor/sessions` 返回列表和已存汇总。`GET /api/monitor/sessions/:id` 返回明细、汇总、开始时间和 `lastBarTime`。已停止的会话不把 K 线入库；选中时用 `detectFrom` 前 500 根到 `lastBarTime` 再拉一次。拉不到时仍显示交易表和总览，不画新标注。`PATCH`、`DELETE /api/monitor/session?id=`、`POST /api/monitor/session/delete` 都带会话 id。
 
@@ -66,7 +66,7 @@ type MonitorJournalFile = {
 };
 ```
 
-- 新信号只收 `signalTime` 不早于当前 epoch 起点、且不早于检测起点的行。进行中的单只用它自己的 epoch 更新止损、止盈和离场。
+- 新信号只收 `signalTime` 不早于当前 epoch 起点、且不早于检测起点的行。选项不变时，这个起点一直是启动那根 K。同一选项被记成多段时，收回到这一段最早的起点。进行中的单只用它自己的 epoch 更新止损、止盈和离场。
 - 取消勾选只停止该形态的新信号，不删历史；已经持仓的单仍按入场时的选项管理到离场。
 - 删除把 key 写入 `deleted` 并去掉该行。下次扫描不得复活。
 - `GET /api/monitor/journal` 没有文件时返回空日志。坏 JSON 返回 500，不覆盖原文件。`PUT` 仍可写回校验后的日志。监控页的删除走 `POST /api/monitor/session/delete`，带会话 id。进行中的会话会记入 `deleted`，下次扫描不得复活。已停止的会话同样改数据库里的明细和汇总。`POST /api/monitor/session` 开始，`PATCH` 改当前这一路的勾选，`DELETE /api/monitor/session?id=` 停止这一路。

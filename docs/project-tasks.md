@@ -360,6 +360,7 @@ No Linear parent for the original page. Later server work is [JIU-333](https://l
 | monitor-session-db | Store sessions, trades, and summaries in SQLite | done | `testdata/monitor/monitor.db` via `node:sqlite`. Replaces `sessions/<id>.json`. Stopped sessions stay listed. Linear create was skipped |
 | monitor-session-hub | Run more than one monitor session | done | [JIU-338](https://linear.app/jiuong/issue/JIU-338). `MonitorSessionHub`. Start does not stop the others. SSE sends only running snapshots. Stop, patch, and delete take a session id. Each session still loads 500 bars before its own `detectFrom` |
 | monitor-session-drawer | Session list over the chart, one shared table | done | [JIU-339](https://linear.app/jiuong/issue/JIU-339). Right-edge overlay on `#chart-host`. Expand and collapse do not resize the chart or the trade table. Selecting a session swaps marks and rows |
+| monitor-epoch-start | Keep the epoch start on the startup bar | done | [JIU-340](https://linear.app/jiuong/issue/JIU-340). Same measures and options do not open an epoch on a later bar. A repeated run collapses to its earliest bar. An options change still opens one on the bar open at that change |
 
 Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
 

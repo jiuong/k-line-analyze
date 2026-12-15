@@ -307,7 +307,7 @@ export class MonitorRunner {
         },
         frozen,
       });
-      const changed = sessionSignature(nextSession) !== sessionSignature(this.session);
+      const changed = sessionSignature(nextSession) !== sessionSignature(book);
       this.session = nextSession;
       if (changed) await this.persist();
       if (this.generation !== generation) return;

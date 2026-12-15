@@ -73,6 +73,7 @@ function report(rows: SetupTrade[]): SetupReport {
 function runnerFor(options: {
   batches: MonitorBarBatch[];
   review?: (bars: readonly Bar[], measureIds: readonly string[]) => SetupReport[];
+  now?: () => number;
 }) {
   const writes: MonitorSessionFile[] = [];
   const reviews: Bar[][] = [];
@@ -80,7 +81,7 @@ function runnerFor(options: {
   let fetchCount = 0;
   const runner = new MonitorRunner({
     intervalMs: 60_000,
-    now: () => NOW,
+    now: options.now ?? (() => NOW),
     createId: () => "session-1",
     fetchBars: async (query) => {
       queries.push(query);
@@ -172,6 +173,29 @@ describe("MonitorRunner", () => {
     expect(writes.length).toBeGreaterThanOrEqual(1);
     expect(runner.snapshot().journal?.trades).toEqual([]);
     expect(runner.snapshot().journal?.deleted).toHaveLength(1);
+  });
+
+  it("books a closed signal from the startup bar after the next bar opens", async () => {
+    let now = NOW;
+    let scans = 0;
+    const { runner } = runnerFor({
+      batches: [{ data: [bar(600), bar(900), bar(1200)], source: "mt5" }],
+      now: () => now,
+      review: () => {
+        scans += 1;
+        return scans === 1 ? [] : [report([trade("1970-01-01T00:15:00Z")])];
+      },
+    });
+    open.push(runner);
+    await firstBars(runner);
+    expect(runner.snapshot().journal?.trades).toEqual([]);
+    now = 1_300;
+    runner.releaseWait();
+    await vi.waitUntil(() => scans >= 2);
+    expect(runner.snapshot().journal?.trades.map((row) => row.trade.signalTime)).toEqual([
+      "1970-01-01T00:15:00Z",
+    ]);
+    expect(runner.snapshot().session?.detectFrom).toBe("1970-01-01T00:15:00Z");
   });
 
   it("drops a signal that formed before the detection bar", async () => {

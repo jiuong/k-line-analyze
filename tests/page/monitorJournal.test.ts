@@ -336,6 +336,69 @@ describe("session risk", () => {
     expect(next.trades.map((row) => row.trade.basis)).toEqual(["high1"]);
   });
 
+  it("keeps the startup bar when the same options arrive on a later bar", () => {
+    const session = sampleSession();
+    const later = pushMonitorEpoch(
+      session,
+      "2024-01-02T00:05:00Z",
+      ["measureSecondEntry"],
+      { judges: ["judgeDoji"] },
+      "2024-01-02T00:05:10Z",
+    );
+    expect(later).toBe(session);
+    expect(later.epochs).toEqual([
+      {
+        from: inside,
+        measureIds: ["measureSecondEntry"],
+        options: { judges: ["judgeDoji"] },
+      },
+    ]);
+    expect(later.events).toEqual([]);
+  });
+
+  it("pulls a run of identical epochs back to the earliest bar", () => {
+    const session = sampleSession();
+    session.epochs.push(
+      {
+        from: "2024-01-02T00:05:00Z",
+        measureIds: ["measureSecondEntry"],
+        options: { judges: ["judgeDoji"] },
+      },
+      {
+        from: "2024-01-02T00:10:00Z",
+        measureIds: ["measureSecondEntry"],
+        options: { judges: ["judgeDoji"] },
+      },
+    );
+    session.events.push({
+      kind: "judges",
+      time: "2024-01-02T00:10:00Z",
+      fromBar: "2024-01-02T00:10:00Z",
+      judges: ["judgeDoji"],
+    });
+    const pulled = pushMonitorEpoch(
+      session,
+      "2024-01-02T00:15:00Z",
+      ["measureSecondEntry"],
+      { judges: ["judgeDoji"] },
+      "2024-01-02T00:15:10Z",
+    );
+    expect(pulled.epochs.map((epoch) => epoch.from)).toEqual([inside]);
+    expect(pulled.events).toEqual([]);
+  });
+
+  it("opens the next epoch on the bar where options change", () => {
+    const changed = pushMonitorEpoch(
+      sampleSession(),
+      "2024-01-02T00:05:00Z",
+      ["measureSecondEntry"],
+      { judges: ["judgeClimax"] },
+      "2024-01-02T00:05:10Z",
+    );
+    expect(changed.epochs.map((epoch) => epoch.from)).toEqual([inside, "2024-01-02T00:05:00Z"]);
+    expect(changed.epochs[1]?.options.judges).toEqual(["judgeClimax"]);
+  });
+
   it("replaces the judge list on the same bar", () => {
     const session = pushMonitorEpoch(
       sampleSession(),
