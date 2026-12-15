@@ -1,6 +1,6 @@
 # live-monitor
 
-Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`, `monitor-epoch-start`.
+Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`, `monitor-epoch-start`, `monitor-session-delete`.
 
 页面：[`web/monitor.html`](../../web/monitor.html)。纸面监控，不下单。拉取和分析在开发服务进程里。可以同时跑多路命名会话。页面隐藏或关闭后，进行中的会话仍继续，直到点「停止」或开发服务退出。退出后这些会话标成已停止，下次启动不自动恢复轮询。
 
@@ -24,7 +24,7 @@ Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-
 
 judge、次数和止盈在开始前可以随时改。启动时的 epoch 起点是启动那根 K 的开盘时间。之后形态和选项不变时，新 K 不另开 epoch，起点停在这根 K。开始后改这些选项，才从当时这根 K 的开盘时间另开 epoch，并且只改当前选中、仍在跑的那一路。进行中的单继续用它入场时的选项复盘到离场。同一根未收盘 K 上连续修改只保留最后一次。服务退出仍停止轮询。会话列表留在数据库里，包含已停止的会话。
 
-`GET /api/monitor/sessions` 返回列表和已存汇总。`GET /api/monitor/sessions/:id` 返回明细、汇总、开始时间和 `lastBarTime`。已停止的会话不把 K 线入库；选中时用 `detectFrom` 前 500 根到 `lastBarTime` 再拉一次。拉不到时仍显示交易表和总览，不画新标注。`PATCH`、`DELETE /api/monitor/session?id=`、`POST /api/monitor/session/delete` 都带会话 id。
+`GET /api/monitor/sessions` 返回列表和已存汇总。`GET /api/monitor/sessions/:id` 返回明细、汇总、开始时间和 `lastBarTime`。已停止的会话不把 K 线入库；选中时用 `detectFrom` 前 500 根到 `lastBarTime` 再拉一次。拉不到时仍显示交易表和总览，不画新标注。`PATCH`、`DELETE /api/monitor/session?id=`、`POST /api/monitor/session/delete` 都带会话 id。`DELETE /api/monitor/sessions/:id` 删掉这一路：进行中的先停止轮询，再从库里去掉会话、交易和汇总，名称可以再用。会话列表每一行有「删除」。删掉当前选中的会话后，列表里还有别的就改选第一行。
 
 页面仍是一块图、一张表。会话列表浮在图表右侧，可展开和收起，不改变图和表的布局。总览写出名称、东八区开始时间（到分钟）、权益，以及单数、平均胜率、平均盈亏比和总盈亏。K 线在 `detectFrom` 画一条竖线，文字是同一开始时间。
 

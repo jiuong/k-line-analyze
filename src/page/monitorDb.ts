@@ -269,6 +269,17 @@ export class MonitorDb {
     };
   }
 
+  removeSession(id: string): void {
+    assertSessionId(id);
+    const row = this.db.prepare("SELECT id FROM sessions WHERE id = ?").get(id) as { id: string } | undefined;
+    if (!row) throw new MonitorJournalError(404, "session was not found");
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM trades WHERE session_id = ?").run(id);
+      this.db.prepare("DELETE FROM summaries WHERE session_id = ?").run(id);
+      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+    });
+  }
+
   deleteTrade(id: string, key: string): void {
     const current = this.readSession(id);
     if (!current) throw new MonitorJournalError(404, "session was not found");

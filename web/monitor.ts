@@ -546,11 +546,20 @@ function renderSessionList(): void {
     const meta = document.createElement("span");
     meta.className = "session-meta";
     meta.textContent = `${formatSessionStart(item.startedAt)} · ${item.status === "running" ? "进行中" : "已停止"} · ${item.summary.count} 单 · ${formatPnl(item.summary.totalPnl)}`;
+    button.className = "session-open";
     button.append(name, meta);
     button.addEventListener("click", () => {
       void selectSession(item.id, true);
     });
-    li.append(button);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "session-delete";
+    remove.textContent = "删除";
+    remove.setAttribute("aria-label", `删除 ${item.name}`);
+    remove.addEventListener("click", () => {
+      void removeSession(item.id);
+    });
+    li.append(button, remove);
     sessionList!.append(li);
   }
 }
@@ -696,6 +705,27 @@ function renderSection(title: string, rows: ReturnType<typeof monitorRows>["open
   table.append(thead, tbody);
   section.append(table);
   return section;
+}
+
+async function removeSession(id: string): Promise<void> {
+  const response = await fetch(`/api/monitor/sessions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  const body = (await response.json()) as { error?: string };
+  if (!response.ok) {
+    statusEl!.textContent = body.error ?? response.statusText;
+    return;
+  }
+  if (selectedId === id) {
+    selectedId = null;
+    journal = null;
+    sessionView = null;
+    showEpoch += 1;
+    renderTable();
+    syncStopButton();
+    await clearMarks();
+  }
+  await loadSessions();
 }
 
 async function removeTrade(key: string): Promise<void> {

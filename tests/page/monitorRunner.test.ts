@@ -328,6 +328,39 @@ describe("monitor session http", () => {
     expect(hub.snapshot().sessions).toEqual([]);
     expect(hub.list()[0]).toMatchObject({ id: started.id, status: "stopped" });
   });
+
+  it("deletes a session over http and frees its name", async () => {
+    const { hub } = await hubFor([{ data: [bar(0), bar(300)], source: "mt5" }]);
+    const req = new EventEmitter() as IncomingMessage;
+    req.method = "POST";
+    req.url = "/api/monitor/session";
+    const res = jsonResponse();
+    const handled = handleMonitorHttp(req, res, { hub });
+    req.emit("data", JSON.stringify({ ...request, maxRiskPercent: 1 }));
+    req.emit("end");
+    await handled;
+    const started = res.json() as { id: string };
+
+    const deleteReq = new EventEmitter() as IncomingMessage;
+    deleteReq.method = "DELETE";
+    deleteReq.url = `/api/monitor/sessions/${started.id}`;
+    const deleteRes = jsonResponse();
+    await handleMonitorHttp(deleteReq, deleteRes, { hub });
+    expect(deleteRes.json()).toEqual({ ok: true });
+    expect(hub.list()).toEqual([]);
+    expect(hub.snapshot().sessions).toEqual([]);
+
+    const againReq = new EventEmitter() as IncomingMessage;
+    againReq.method = "POST";
+    againReq.url = "/api/monitor/session";
+    const againRes = jsonResponse();
+    const again = handleMonitorHttp(againReq, againRes, { hub });
+    againReq.emit("data", JSON.stringify({ ...request, maxRiskPercent: 1 }));
+    againReq.emit("end");
+    await again;
+    expect(againRes.statusCode).toBe(200);
+    expect((againRes.json() as { name: string }).name).toBe("gold");
+  });
 });
 
 function jsonResponse() {

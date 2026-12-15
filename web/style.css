@@ -412,15 +412,31 @@ body.monitor #chart-host {
   padding: 4px;
 }
 
+#session-list li {
+  display: flex;
+  align-items: stretch;
+}
+
 #session-list button {
   display: block;
-  width: 100%;
   text-align: left;
   background: transparent;
   color: inherit;
   border: 0;
   padding: 6px 8px;
   cursor: pointer;
+}
+
+#session-list button.session-open {
+  flex: 1;
+  min-width: 0;
+}
+
+#session-list button.session-delete {
+  flex: none;
+  align-self: center;
+  color: #8b949e;
+  padding: 6px;
 }
 
 #session-list button[aria-current="true"] {

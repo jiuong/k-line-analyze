@@ -50,6 +50,9 @@ export async function handleMonitorHttp(
   if (sessionPath) {
     const hub = options.hub ?? liveHub(options.storeRoot);
     if (url.pathname === "/api/monitor/stream") return streamMonitor(req, res, hub);
+    if (url.pathname.startsWith("/api/monitor/sessions/") && req.method === "DELETE") {
+      return deleteMonitorSession(res, url.pathname, hub);
+    }
     if (url.pathname === "/api/monitor/sessions" || url.pathname.startsWith("/api/monitor/sessions/")) {
       return handleSessionRead(req, res, url.pathname, hub);
     }
@@ -112,6 +115,22 @@ function streamMonitor(req: IncomingMessage, res: ServerResponse, hub: MonitorSe
   };
   req.on("close", close);
   res.on("error", close);
+  return true;
+}
+
+async function deleteMonitorSession(
+  res: ServerResponse,
+  pathname: string,
+  hub: MonitorSessionHub,
+): Promise<boolean> {
+  try {
+    const id = parseMonitorSessionId(decodeURIComponent(pathname.slice("/api/monitor/sessions/".length)));
+    await hub.remove(id);
+    sendJson(res, 200, { ok: true });
+  } catch (err) {
+    const parsed = sessionErrorStatus(err);
+    sendJson(res, parsed.status, { error: parsed.message });
+  }
   return true;
 }
 

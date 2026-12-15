@@ -85,6 +85,17 @@ export class MonitorSessionHub {
     return { id, name: request.name, running: true };
   }
 
+  async remove(id: string): Promise<void> {
+    const runner = this.runners.get(id);
+    if (runner) await this.park(id, runner);
+    if (!this.deps.db.readSession(id)) {
+      throw new MonitorJournalError(404, "session was not found");
+    }
+    this.lastBar.delete(id);
+    this.deps.db.removeSession(id);
+    this.publish();
+  }
+
   async stop(id: string): Promise<void> {
     const runner = this.runners.get(id);
     if (!runner) {

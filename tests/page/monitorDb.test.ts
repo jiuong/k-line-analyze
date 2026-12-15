@@ -61,6 +61,19 @@ describe("monitor db", () => {
     );
   });
 
+  it("removes a session, its trades, and frees the name", async () => {
+    const db = await tempDb();
+    const booked = withWin(emptySession("session-1", "gold"));
+    db.saveSession(booked, { status: "stopped", stoppedAt: "2024-01-03T00:00:00Z" });
+    db.saveSession(emptySession("session-2", "silver"), { status: "stopped" });
+    db.removeSession("session-1");
+    expect(db.detail("session-1")).toBeNull();
+    expect(db.hasName("gold")).toBe(false);
+    expect(db.list().map((item) => item.name)).toEqual(["silver"]);
+    db.saveSession(emptySession("session-3", "gold"), { status: "running" });
+    expect(db.hasName("gold")).toBe(true);
+  });
+
   it("removes a trade and rewrites the stored summary", async () => {
     const db = await tempDb();
     const booked = withWin(emptySession("session-1", "gold"));

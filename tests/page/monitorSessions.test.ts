@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openMonitorDb } from "../../src/page/monitorDb.js";
+import { MonitorJournalError } from "../../src/page/monitorJournal.js";
 import { MonitorSessionError, MonitorRunner, type MonitorFetchBars, type MonitorSessionRequest } from "../../src/page/monitorRunner.js";
 import { MonitorSessionHub } from "../../src/page/monitorSessions.js";
 import type { Bar } from "../../src/types/bars.js";
@@ -49,6 +50,22 @@ describe("MonitorSessionHub", () => {
     expect(hub.snapshot().sessions.map((item) => item.session?.id)).toEqual([second.id]);
     expect(hub.detail(first.id)).toMatchObject({ status: "stopped", name: "gold" });
     await expect(hub.start(request)).rejects.toBeInstanceOf(MonitorSessionError);
+  });
+
+  it("deletes a running session and frees its name", async () => {
+    const hub = await createHub([]);
+    const started = await hub.start(request);
+    await hub.remove(started.id);
+    expect(hub.snapshot().sessions).toEqual([]);
+    expect(hub.list()).toEqual([]);
+    expect(hub.detail(started.id)).toBeNull();
+    const again = await hub.start(request);
+    expect(again.name).toBe("gold");
+  });
+
+  it("rejects deleting a session that is not stored", async () => {
+    const hub = await createHub([]);
+    await expect(hub.remove("missing-session")).rejects.toBeInstanceOf(MonitorJournalError);
   });
 
   it("deletes a trade from the named session", async () => {
