@@ -13,6 +13,7 @@ import {
   type MonitorSessionFile,
   type MonitorSummary,
 } from "./monitorJournal.js";
+import type { ReviewRunOptions } from "./reviewModel.js";
 import { DEFAULT_MONITOR_STORE_ROOT } from "./monitorStore.js";
 import type { TimeFrame } from "../types/bars.js";
 
@@ -33,6 +34,10 @@ export type MonitorSessionListItem = {
 
 export type MonitorSessionDetail = MonitorSessionListItem & {
   lastBarTime: string | null;
+  startingCapital: number;
+  maxRiskRatio: number;
+  measureIds: string[];
+  options: ReviewRunOptions;
   journal: MonitorJournalFile;
 };
 
@@ -256,9 +261,14 @@ export class MonitorDb {
        FROM trades WHERE session_id = ? ORDER BY key`,
     ).all(id) as unknown as TradeRow[];
     const session = sessionFromParts(row, trades);
+    const initial = session.epochs[0];
     return {
       ...this.toListItem(row),
       lastBarTime: row.last_bar_time,
+      startingCapital: session.startingCapital,
+      maxRiskRatio: session.maxRiskRatio,
+      measureIds: [...(initial?.measureIds ?? [])],
+      options: initial?.options ?? {},
       journal: sessionToJournal(session),
     };
   }

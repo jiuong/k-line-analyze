@@ -1,6 +1,6 @@
 # live-monitor
 
-Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`, `monitor-epoch-start`, `monitor-session-delete`, `monitor-entry-fill`, `monitor-symbol-lots`.
+Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`, `monitor-epoch-start`, `monitor-session-delete`, `monitor-entry-fill`, `monitor-symbol-lots`, `monitor-session-initial`.
 
 页面：[`web/monitor.html`](../../web/monitor.html)。纸面监控，不下单。拉取和分析在开发服务进程里。可以同时跑多路命名会话。页面隐藏或关闭后，进行中的会话仍继续，直到点「停止」或开发服务退出。退出后这些会话标成已停止，下次启动不自动恢复轮询。
 
@@ -24,9 +24,9 @@ Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-
 
 每笔成交写一条 `entry` 事件，平仓写一条 `exit` 事件，都带 `functionId` 和该笔入场时的 judge。已平仓记录不再改写。扫描里消失的信号也不删除。
 
-judge、次数和止盈在开始前可以随时改。启动时的 epoch 起点是启动那根 K 的开盘时间。之后形态和选项不变时，新 K 不另开 epoch，起点停在这根 K。开始后改这些选项，才从当时这根 K 的开盘时间另开 epoch，并且只改当前选中、仍在跑的那一路。进行中的单继续用它入场时的选项复盘到离场。同一根未收盘 K 上连续修改只保留最后一次。服务退出仍停止轮询。会话列表留在数据库里，包含已停止的会话。
+judge、次数和止盈在点「开始」时记成这一路的初始条件。epoch 起点仍是启动那根 K 的开盘时间；条件不变时，新 K 不另开 epoch。改表单不再写入正在跑的会话，只留给下一次开始。选中会话时，表单填回这一路开始时的品种、周期、资金、风险、形态、次数、judge 和止盈，不改已经记下的条件。内存里的条件若被改过，下一轮扫描改回初始条件，新信号仍用开始时的选项。进行中的单继续用它入场时的选项复盘到离场。服务退出仍停止轮询。会话列表留在数据库里，包含已停止的会话。
 
-`GET /api/monitor/sessions` 返回列表和已存汇总。`GET /api/monitor/sessions/:id` 返回明细、汇总、开始时间和 `lastBarTime`。已停止的会话不把 K 线入库；选中时用 `detectFrom` 前 500 根到 `lastBarTime` 再拉一次。拉不到时仍显示交易表和总览，不画新标注。`PATCH`、`DELETE /api/monitor/session?id=`、`POST /api/monitor/session/delete` 都带会话 id。`DELETE /api/monitor/sessions/:id` 删掉这一路：进行中的先停止轮询，再从库里去掉会话、交易和汇总，名称可以再用。会话列表每一行有「删除」。删掉当前选中的会话后，列表里还有别的就改选第一行。
+`GET /api/monitor/sessions` 返回列表和已存汇总。`GET /api/monitor/sessions/:id` 返回明细、汇总、开始时间、`lastBarTime`，以及开始时的资金、风险、形态和选项。已停止的会话不把 K 线入库；选中时用 `detectFrom` 前 500 根到 `lastBarTime` 再拉一次。拉不到时仍显示交易表和总览，不画新标注。`PATCH /api/monitor/session` 仍接受请求，但不改变进行中会话的初始条件。`DELETE /api/monitor/session?id=`、`POST /api/monitor/session/delete` 都带会话 id。`DELETE /api/monitor/sessions/:id` 删掉这一路：进行中的先停止轮询，再从库里去掉会话、交易和汇总，名称可以再用。会话列表每一行有「删除」。删掉当前选中的会话后，列表里还有别的就改选第一行。
 
 页面仍是一块图、一张表。会话列表浮在图表右侧，可展开和收起，不改变图和表的布局。总览写出名称、东八区开始时间（到分钟）、权益，以及单数、平均胜率、平均盈亏比和总盈亏。K 线在 `detectFrom` 画一条竖线，文字是同一开始时间。
 
@@ -72,7 +72,7 @@ type MonitorJournalFile = {
 - 新信号只收 `signalTime` 不早于当前 epoch 起点、且不早于检测起点的行。选项不变时，这个起点一直是启动那根 K。同一选项被记成多段时，收回到这一段最早的起点。进行中的单只用它自己的 epoch 更新止损、止盈和离场。
 - 取消勾选只停止该形态的新信号，不删历史；已经持仓的单仍按入场时的选项管理到离场。
 - 删除把 key 写入 `deleted` 并去掉该行。下次扫描不得复活。
-- `GET /api/monitor/journal` 没有文件时返回空日志。坏 JSON 返回 500，不覆盖原文件。`PUT` 仍可写回校验后的日志。监控页的删除走 `POST /api/monitor/session/delete`，带会话 id。进行中的会话会记入 `deleted`，下次扫描不得复活。已停止的会话同样改数据库里的明细和汇总。`POST /api/monitor/session` 开始，`PATCH` 改当前这一路的勾选，`DELETE /api/monitor/session?id=` 停止这一路。
+- `GET /api/monitor/journal` 没有文件时返回空日志。坏 JSON 返回 500，不覆盖原文件。`PUT` 仍可写回校验后的日志。监控页的删除走 `POST /api/monitor/session/delete`，带会话 id。进行中的会话会记入 `deleted`，下次扫描不得复活。已停止的会话同样改数据库里的明细和汇总。`POST /api/monitor/session` 开始。改表单不再 `PATCH` 进行中的会话。`DELETE /api/monitor/session?id=` 停止这一路。
 
 表在 K 线下方，分成进行中（`open` / `unfilled`）和已完成（`win` / `loss`）。列：形态、basis、方向、judge、入场、当前止损、当前止盈、离场、状态、删除。表上方写出会话名称、东八区开始时间和权益，以及全部记录的单数、已平仓交易的平均胜率、平均盈亏比（赢单平均 R / 输单平均 R 的绝对值）和总盈亏。汇总在写入时算好存进 `summaries`。没有已平仓交易时后三项比率是 `—`。有 `positionSize` 且有 `quotePerPoint` 时，总盈亏是单位盈亏乘手数再乘每点价值。只有 `positionSize` 的旧单仍是单位盈亏乘这份仓位。否则赢单用计划盈利，输单用 `-risk`。
 

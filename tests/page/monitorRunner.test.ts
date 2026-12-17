@@ -159,25 +159,37 @@ describe("MonitorRunner", () => {
     await expect(missing.runner.start({ ...request, name: "other" })).rejects.toThrow(/contract size/);
   });
 
-  it("fetches again when the checked measures change and does not review an empty list", async () => {
-    const { runner, reviews, fetches } = runnerFor({
-      batches: [{ data: [bar(0), bar(300)], source: "mt5" }],
+  it("keeps the initial measures when the form is changed", async () => {
+    const seen: string[][] = [];
+    const { runner, reviews } = runnerFor({
+      batches: [
+        { data: [bar(0), bar(300)], source: "mt5" },
+        { data: [bar(0), bar(300), bar(600)], source: "mt5" },
+      ],
+      review: (_bars, measureIds) => {
+        seen.push([...measureIds]);
+        return [];
+      },
     });
     open.push(runner);
     await firstBars(runner);
     expect(reviews).toHaveLength(1);
     runner.update([], {});
+    expect(runner.snapshot().measureIds).toEqual(["measureSecondEntry"]);
     runner.releaseWait();
-    await vi.waitUntil(() => fetches() >= 2);
-    expect(reviews).toHaveLength(1);
-    expect(runner.snapshot().measureIds).toEqual([]);
+    await vi.waitUntil(() => reviews.length >= 2);
+    expect(seen[1]).toEqual(["measureSecondEntry"]);
+    expect(runner.snapshot().options).toEqual({ entryCount: 1, judges: ["judgeDoji"] });
   });
 
   it("keeps a deleted trade deleted when the scan returns it", async () => {
     const row = trade("2024-01-01T00:05:00Z");
     let reviews = 0;
     const { runner, writes } = runnerFor({
-      batches: [{ data: [bar(0), bar(300)], source: "mt5" }],
+      batches: [
+        { data: [bar(0), bar(300)], source: "mt5" },
+        { data: [bar(0), bar(300), bar(600)], source: "mt5" },
+      ],
       review: () => {
         reviews += 1;
         return [report([row])];
@@ -187,7 +199,6 @@ describe("MonitorRunner", () => {
     await firstBars(runner);
     expect(runner.snapshot().journal?.trades).toHaveLength(1);
     await runner.deleteTrade(runner.snapshot().journal!.trades[0]!.key);
-    runner.update(["measureSecondEntry"], { entryCount: 2, judges: ["judgeClimax"] });
     runner.releaseWait();
     await vi.waitUntil(() => reviews >= 2);
     expect(writes.length).toBeGreaterThanOrEqual(1);
@@ -305,7 +316,13 @@ describe("monitor session http", () => {
     detailReq.url = `/api/monitor/sessions/${started.id}`;
     const detailRes = jsonResponse();
     await handleMonitorHttp(detailReq, detailRes, { hub });
-    expect(detailRes.json()).toMatchObject({ id: started.id, detectFrom: "1970-01-01T00:15:00Z" });
+    expect(detailRes.json()).toMatchObject({
+      id: started.id,
+      detectFrom: "1970-01-01T00:15:00Z",
+      startingCapital: 10_000,
+      maxRiskRatio: 0.01,
+      measureIds: ["measureSecondEntry"],
+    });
 
     const patchReq = new EventEmitter() as IncomingMessage;
     patchReq.method = "PATCH";
@@ -315,7 +332,7 @@ describe("monitor session http", () => {
     patchReq.emit("data", JSON.stringify({ id: started.id, measureIds: [] }));
     patchReq.emit("end");
     await patched;
-    expect(hub.snapshot().sessions[0]?.measureIds).toEqual([]);
+    expect(hub.snapshot().sessions[0]?.measureIds).toEqual(["measureSecondEntry"]);
 
     const streamReq = new EventEmitter() as IncomingMessage;
     streamReq.method = "GET";

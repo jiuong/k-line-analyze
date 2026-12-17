@@ -127,6 +127,9 @@ export class MonitorRunner {
   private writeQueue: Promise<void> = Promise.resolve();
   private readonly touchPaths = new Map<string, BarTouchSample[]>();
   private readonly listeners = new Set<(snapshot: MonitorSnapshot) => void>();
+  /** Conditions captured at start. Later form edits do not replace them. */
+  private initialMeasureIds: string[] = [];
+  private initialOptions: ReviewRunOptions = {};
 
   constructor(deps: MonitorRunnerDeps) {
     this.deps = deps;
@@ -138,8 +141,8 @@ export class MonitorRunner {
       running: this.running,
       symbol: request?.symbol ?? "",
       timeframe: request?.timeframe ?? "",
-      measureIds: [...(request?.measureIds ?? [])],
-      options: request?.options ?? {},
+      measureIds: [...this.initialMeasureIds],
+      options: cloneReviewOptions(this.initialOptions),
       bars: this.bars.map((bar) => ({ ...bar })),
       journal: this.session ? sessionToJournal(this.session) : null,
       session: this.session ? sessionView(this.session) : null,
@@ -158,12 +161,14 @@ export class MonitorRunner {
     this.generation += 1;
     const generation = this.generation;
     this.wake?.();
+    this.initialMeasureIds = [...request.measureIds];
+    this.initialOptions = cloneReviewOptions(request.options);
     this.request = {
       name: request.name,
       symbol: request.symbol,
       timeframe: request.timeframe,
-      measureIds: [...request.measureIds],
-      options: request.options,
+      measureIds: [...this.initialMeasureIds],
+      options: cloneReviewOptions(this.initialOptions),
       startingCapital: request.startingCapital,
       maxRiskRatio: request.maxRiskRatio,
     };
@@ -221,6 +226,16 @@ export class MonitorRunner {
       ...this.request,
       measureIds: [...measureIds],
       options,
+    };
+  }
+
+  /** Put the start conditions back onto the live request before the next scan. */
+  private restoreInitialRequest(): void {
+    if (!this.request) return;
+    this.request = {
+      ...this.request,
+      measureIds: [...this.initialMeasureIds],
+      options: cloneReviewOptions(this.initialOptions),
     };
   }
 
@@ -287,6 +302,7 @@ export class MonitorRunner {
       this.bars = mergeSessionBars(this.bars, payload.data);
       for (const bar of payload.data) noteBarTouch(this.touchPaths, bar, now);
       pruneBarTouchPaths(this.touchPaths, this.bars);
+      this.restoreInitialRequest();
       const active = this.request;
       this.session = pushMonitorEpoch(
         this.session,
@@ -460,6 +476,14 @@ export function parseMonitorDelete(body: unknown): { id: string; key: string } {
     throw new MonitorSessionError(400, "key is invalid");
   }
   return { id: parseMonitorSessionId(record.id), key: record.key };
+}
+
+function cloneReviewOptions(options: ReviewRunOptions): ReviewRunOptions {
+  return {
+    ...(options.entryCount !== undefined ? { entryCount: options.entryCount } : {}),
+    ...(options.judges !== undefined ? { judges: [...options.judges] } : {}),
+    ...(options.targets !== undefined ? { targets: { ...options.targets } } : {}),
+  };
 }
 
 function sessionOptionsKey(measureIds: readonly string[], options: ReviewRunOptions): string {

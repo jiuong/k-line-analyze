@@ -53,6 +53,10 @@ type SessionListItem = {
 
 type SessionDetail = SessionListItem & {
   lastBarTime: string | null;
+  startingCapital: number;
+  maxRiskRatio: number;
+  measureIds: string[];
+  options: ReviewRunOptions;
   journal: MonitorJournalFile;
 };
 
@@ -103,7 +107,6 @@ for (const item of SCORE_FUNCTIONS) {
   box.dataset.measure = item.id;
   box.addEventListener("change", () => {
     syncParams();
-    void pushOptions();
   });
   label.append(box, document.createTextNode(item.label));
   checksEl.append(label);
@@ -127,9 +130,6 @@ for (const value of [1, 2, 3]) {
   countSelect.append(option);
 }
 countSelect.value = "2";
-countSelect.addEventListener("change", () => {
-  void pushOptions();
-});
 countLabel.append(countSelect);
 judgesEl.append(countLabel);
 
@@ -139,9 +139,6 @@ for (const judge of SECOND_ENTRY_JUDGES) {
   box.type = "checkbox";
   box.dataset.judge = judge.id;
   box.checked = true;
-  box.addEventListener("change", () => {
-    void pushOptions();
-  });
   label.append(box, document.createTextNode(judge.label));
   judgesEl.append(label);
 }
@@ -154,7 +151,6 @@ let paintedKey = "";
 let journal: MonitorJournalFile | null = null;
 let sessionView: MonitorSessionView | null = null;
 let lastClosedTime: string | undefined;
-let applying = false;
 let stream: EventSource | null = null;
 let catalog: SessionListItem[] = [];
 let runningSnaps: MonitorSnapshot[] = [];
@@ -225,9 +221,6 @@ function appendTargetSelect(parent: HTMLElement, functionId: string): void {
     select.append(option);
   }
   select.value = "TP1";
-  select.addEventListener("change", () => {
-    void pushOptions();
-  });
   label.append(select);
   parent.append(label);
 }
@@ -407,26 +400,7 @@ async function stop(): Promise<void> {
     return;
   }
   await loadSessions();
-  void selectSession(selectedId, false);
-}
-
-async function pushOptions(): Promise<void> {
-  if (applying || !selectedRunning()) return;
-  const measureIds = selectedMeasures();
-  const options = reviewOptions(measureIds);
-  const response = await fetch("/api/monitor/session", {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      id: selectedId,
-      measureIds,
-      ...(options.entryCount !== undefined ? { entryCount: options.entryCount } : {}),
-      ...(options.judges !== undefined ? { judges: options.judges } : {}),
-      ...(options.targets !== undefined ? { targets: options.targets } : {}),
-    }),
-  });
-  const body = (await response.json()) as { error?: string };
-  if (!response.ok) statusEl!.textContent = body.error ?? response.statusText;
+  void selectSession(selectedId, true);
 }
 
 function selectedRunning(): MonitorSnapshot | undefined {
@@ -502,11 +476,20 @@ async function showStopped(id: string): Promise<void> {
     id: detail.id,
     name: detail.name,
     startedAt: detail.startedAt,
-    startingCapital: 0,
-    maxRiskRatio: 0,
+    startingCapital: detail.startingCapital,
+    maxRiskRatio: detail.maxRiskRatio,
     detectFrom: detail.detectFrom,
     equity: detail.summary.equity,
   };
+  adoptConditions({
+    name: detail.name,
+    symbol: detail.symbol,
+    timeframe: detail.timeframe,
+    startingCapital: detail.startingCapital,
+    maxRiskRatio: detail.maxRiskRatio,
+    measureIds: detail.measureIds,
+    options: detail.options,
+  });
   statusEl!.textContent = "已停止";
   renderTable();
   syncStopButton();
@@ -565,20 +548,47 @@ function renderSessionList(): void {
 }
 
 function adoptSession(snapshot: MonitorSnapshot): void {
-  applying = true;
+  if (!snapshot.session) return;
+  adoptConditions({
+    name: snapshot.session.name,
+    symbol: snapshot.symbol,
+    timeframe: snapshot.timeframe,
+    startingCapital: snapshot.session.startingCapital,
+    maxRiskRatio: snapshot.session.maxRiskRatio,
+    measureIds: snapshot.measureIds,
+    options: snapshot.options,
+  });
+}
+
+function adoptConditions(input: {
+  name: string;
+  symbol: string;
+  timeframe: string;
+  startingCapital: number;
+  maxRiskRatio: number;
+  measureIds: readonly string[];
+  options: ReviewRunOptions;
+}): void {
+  nameInput!.value = input.name;
+  symbolSelect!.value = input.symbol;
+  timeframeSelect!.value = input.timeframe;
+  capitalInput!.value = String(input.startingCapital);
+  riskInput!.value = formatRiskPercent(input.maxRiskRatio);
   for (const box of Array.from(checksEl!.querySelectorAll<HTMLInputElement>("input[data-measure]"))) {
-    box.checked = snapshot.measureIds.includes(box.dataset.measure ?? "");
+    box.checked = input.measureIds.includes(box.dataset.measure ?? "");
   }
   syncParams();
-  if (snapshot.options.entryCount !== undefined) countSelect.value = String(snapshot.options.entryCount);
-  const judges = new Set(snapshot.options.judges ?? []);
+  countSelect.value = String(input.options.entryCount ?? 2);
+  const judges = new Set(input.options.judges ?? []);
   for (const box of Array.from(judgesEl!.querySelectorAll<HTMLInputElement>("input[data-judge]"))) {
-    if (snapshot.options.judges) box.checked = judges.has(box.dataset.judge as ScoreJudgeId);
+    box.checked = judges.has(box.dataset.judge as ScoreJudgeId);
   }
-  const targets = snapshot.options.targets;
-  if (targets?.measureSecondEntry) setTarget("measureSecondEntry", targets.measureSecondEntry);
-  if (targets?.measureFailedBreakout) setTarget("measureFailedBreakout", targets.measureFailedBreakout);
-  applying = false;
+  setTarget("measureSecondEntry", input.options.targets?.measureSecondEntry ?? "TP1");
+  setTarget("measureFailedBreakout", input.options.targets?.measureFailedBreakout ?? "TP1");
+}
+
+function formatRiskPercent(ratio: number): string {
+  return String(Math.round(ratio * 1000) / 10);
 }
 
 function setTarget(functionId: string, value: string): void {

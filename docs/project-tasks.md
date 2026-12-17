@@ -365,6 +365,7 @@ No Linear parent for the original page. Later server work is [JIU-333](https://l
 | monitor-session-delete | Delete a session from the panel | done | [JIU-341](https://linear.app/jiuong/issue/JIU-341). `DELETE /api/monitor/sessions/:id` stops a running session, then removes the row, trades, and summary. The name can be used again |
 | monitor-entry-fill | Fill on the entry bar and order same-bar touches by 5s samples | done | [JIU-343](https://linear.app/jiuong/issue/JIU-343). The entry bar is the fill. Earlier sample at the stop and not the entry is unfilled. Entry then stop is a loss. One sample that shows both is a fill then a stop. A closed bar with no samples uses its final high and low |
 | monitor-symbol-lots | Size lots from the symbol contract at 50:1 margin | done | [JIU-344](https://linear.app/jiuong/issue/JIU-344). `contractSize` and `minLot` come from `trading.json`. XAUUSD is 100 per 1.0 move. USD-base pairs divide by the entry. Lots floor to `minLot`. Older rows without `quotePerPoint` keep unit sizing |
+| monitor-session-initial | Keep each session's start conditions | done | [JIU-345](https://linear.app/jiuong/issue/JIU-345). The form no longer writes the selected session. Selecting a session fills its start conditions. The next scan restores a patched running session |
 
 Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
 
