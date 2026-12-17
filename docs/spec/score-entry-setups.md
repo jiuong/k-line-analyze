@@ -44,7 +44,7 @@ function scoreEntrySetups(
 
 每个考核格只把截止 `to` 的 K 交给分类器一次。`Entry.time` 落在 `from` 到 `to` 里的候选都收下，按入场时间排序后再套重叠规则。入场更早、要等后面的 K 才被认出来的信号也收下，因为摆动确认本来就在突破根之后。同一 `basis + direction + entryTime + entry` 只处理一次。`from` 之前的 K 只作结构，不发单。
 
-成交沿用 `resolveTradeResult`：信号 K 的下一根起，先碰到 `Entry` 才成交；先碰到止损为未成交。同一根先看止损。`to` 之后的 K 不参与。
+成交沿用 `resolveTradeResult`：入场 K 当根起，先碰到 `Entry` 才成交；更早碰到止损为未成交。同一根里有采样时按采样先后，没有采样时整根高低价算一次。`to` 之后的 K 不参与。
 
 回放过程中，窗口结束前还没碰到入场或止损的挂单是 `pending`（`scanTrade`）。评到 `to` 时仍未成交的记为 `unfilled`。
 

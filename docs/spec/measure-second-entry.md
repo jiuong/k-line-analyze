@@ -32,7 +32,7 @@ function measureSecondEntry(
 - `basis` 为该标签。`highN` 为 `up`，`lowN` 为 `down`
 - 信号价是 `SignalBar`，信号时间是 `Entry` 的 K
 - 入场、止损与目标用原子函数价（目标 = `targetName`，省略为 `TP1`；止损 = classify `Stop`，即 Fib 扩展锚点 P1 经 `stopBeyond`）。这些点位来自 classify，定位只依据入场 K 及之前的结构
-- 盈亏比与胜负只调用 `rewardRisk` / `resolveOutcome` / `summarizeTrades`（是否触及目标看入场 K **之后**的 K 线）
+- 盈亏比与胜负只调用 `rewardRisk` / `resolveOutcome` / `summarizeTrades`（入场 K 当根即成交；止损、止盈看该根采样及之后的 K 线）
 - `tradeSpan: true`：`range` = `entryTime` → 离场 bar（win/loss 触及 bar；open 为序列末 bar；unfilled 为入场 bar）
 - `targets` 带上 TP1–TP4 供 overlay 标注
 - 胜率按 `basis` 分组

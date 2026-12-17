@@ -1,4 +1,5 @@
 import type { Bar, TimeString } from "../types/bars.js";
+import { samplesForBar } from "./barTouchPath.js";
 import { setupInOrder, type SetupDirection } from "./setupPrices.js";
 import { toTimeString } from "./time.js";
 
@@ -324,16 +325,69 @@ export function rewardRisk(
   };
 }
 
-function touchesEntry(bar: Bar, direction: SetupDirection, entry: number): boolean {
-  return direction === "up" ? bar.high >= entry : bar.low <= entry;
+function touchesEntry(
+  sample: { high: number; low: number },
+  direction: SetupDirection,
+  entry: number,
+): boolean {
+  return direction === "up" ? sample.high >= entry : sample.low <= entry;
 }
 
-function touchesStop(bar: Bar, direction: SetupDirection, stop: number): boolean {
-  return direction === "up" ? bar.low <= stop : bar.high >= stop;
+function touchesStop(
+  sample: { high: number; low: number },
+  direction: SetupDirection,
+  stop: number,
+): boolean {
+  return direction === "up" ? sample.low <= stop : sample.high >= stop;
 }
 
-function touchesTarget(bar: Bar, direction: SetupDirection, target: number): boolean {
-  return direction === "up" ? bar.high >= target : bar.low <= target;
+function touchesTarget(
+  sample: { high: number; low: number },
+  direction: SetupDirection,
+  target: number,
+): boolean {
+  return direction === "up" ? sample.high >= target : sample.low <= target;
+}
+
+type BarWalk =
+  | { kind: "none" }
+  | { kind: "unfilled" }
+  | { kind: "open"; maxFavorable: number }
+  | { kind: "exit"; status: "win" | "loss"; maxFavorable: number };
+
+/**
+ * One bar, in sample order.
+ * Stop on an earlier sample than entry is unfilled.
+ * Entry and stop in the same sample fill, then stop out.
+ * After a fill, stop is checked before target in that same sample.
+ */
+function walkBar(
+  bar: Bar,
+  direction: SetupDirection,
+  entry: number,
+  stop: number,
+  target: number,
+  filled: boolean,
+  maxFavorable: number,
+): BarWalk {
+  let isFilled = filled;
+  let favorable = maxFavorable;
+  for (const sample of samplesForBar(bar)) {
+    const entryHit = touchesEntry(sample, direction, entry);
+    const stopHit = touchesStop(sample, direction, stop);
+    const targetHit = touchesTarget(sample, direction, target);
+    if (!isFilled) {
+      if (stopHit && !entryHit) return { kind: "unfilled" };
+      if (!entryHit) continue;
+      isFilled = true;
+    }
+    const next = direction === "up" ? sample.high - entry : entry - sample.low;
+    if (next > favorable) favorable = next;
+    if (stopHit) return { kind: "exit", status: "loss", maxFavorable: favorable };
+    if (targetHit) return { kind: "exit", status: "win", maxFavorable: favorable };
+  }
+  if (!isFilled) return { kind: "none" };
+  return { kind: "open", maxFavorable: favorable };
 }
 
 export type TradeResult = {
@@ -399,10 +453,10 @@ type PositionBook = {
 };
 
 /**
- * Fill scan from the bar after `entryTime`.
+ * Fill scan from the entry bar itself.
  * A window that ends before price touches entry or stop is `pending`.
- * Stop before fill is `unfilled`.
- * With a manager, each later closed bar that still has size is judged once.
+ * A sample that reaches the stop before any sample reaches the entry is `unfilled`.
+ * With a manager, each closed bar that is filled and still has size is judged once.
  */
 export function scanTrade(
   bars: readonly Bar[],
@@ -429,42 +483,32 @@ export function scanTrade(
     throw new Error("resolveOutcome: entryTime is not in bars");
   }
 
-  let fillIndex: number | undefined;
-  for (let index = entryIndex + 1; index < bars.length; index += 1) {
-    const bar = bars[index]!;
-    if (touchesEntry(bar, direction, entry)) {
-      fillIndex = index;
-      break;
-    }
-    if (touchesStop(bar, direction, stop)) {
-      return plainScan("unfilled", 0, undefined, stop, target);
-    }
-  }
-  if (fillIndex === undefined) {
-    return plainScan("pending", 0, undefined, stop, target);
-  }
-
   if (prices.manager === undefined) {
-    return scanPlanned(bars, prices, fillIndex);
+    return scanPlanned(bars, prices, entryIndex);
   }
-  return scanManaged(bars, prices, entryIndex, fillIndex);
+  return scanManaged(bars, prices, entryIndex);
 }
 
 function scanPlanned(
   bars: readonly Bar[],
   prices: ResolveOutcomePrices,
-  fillIndex: number,
+  entryIndex: number,
 ): TradeScan {
   const { direction, entry, stop, target } = prices;
+  let filled = false;
   let maxFavorable = 0;
-  for (let index = fillIndex; index < bars.length; index += 1) {
+  for (let index = entryIndex; index < bars.length; index += 1) {
     const bar = bars[index]!;
-    const favorable = direction === "up" ? bar.high - entry : entry - bar.low;
-    if (favorable > maxFavorable) maxFavorable = favorable;
-    const exitTime = toTimeString(bar.time);
-    if (touchesStop(bar, direction, stop)) return plainScan("loss", maxFavorable, exitTime, stop, target);
-    if (touchesTarget(bar, direction, target)) return plainScan("win", maxFavorable, exitTime, stop, target);
+    const step = walkBar(bar, direction, entry, stop, target, filled, maxFavorable);
+    if (step.kind === "none") continue;
+    if (step.kind === "unfilled") return plainScan("unfilled", 0, undefined, stop, target);
+    filled = true;
+    maxFavorable = step.maxFavorable;
+    if (step.kind === "exit") {
+      return plainScan(step.status, maxFavorable, toTimeString(bar.time), stop, target);
+    }
   }
+  if (!filled) return plainScan("pending", 0, undefined, stop, target);
   const last = bars[bars.length - 1]!;
   return plainScan("open", maxFavorable, toTimeString(last.time), stop, target);
 }
@@ -473,7 +517,6 @@ function scanManaged(
   bars: readonly Bar[],
   prices: ResolveOutcomePrices,
   entryIndex: number,
-  fillIndex: number,
 ): TradeScan {
   const { direction, entry, stop, target } = prices;
   const manager = prices.manager!;
@@ -491,26 +534,39 @@ function scanManaged(
   };
   let maxFavorable = 0;
   let pending: { stop?: number; target?: number } | undefined;
-  const fillTime = toTimeString(bars[fillIndex]!.time);
+  let filled = false;
+  let fillIndex = entryIndex;
+  let fillTime = prices.entryTime;
 
-  for (let index = fillIndex; index < bars.length; index += 1) {
+  for (let index = entryIndex; index < bars.length; index += 1) {
     const bar = bars[index]!;
     const time = toTimeString(bar.time);
     if (pending !== undefined) {
       applyAdjust(book, direction, time, pending);
       pending = undefined;
     }
-    fillWorking(book, bar, time);
-    if (book.size > FLAT_SIZE) {
-      const favorable = direction === "up" ? bar.high - entry : entry - bar.low;
-      if (favorable > maxFavorable) maxFavorable = favorable;
+    if (filled) fillWorking(book, bar, time);
+    const step = walkBar(
+      bar,
+      direction,
+      entry,
+      filled ? book.stop : stop,
+      filled ? book.target : target,
+      filled,
+      maxFavorable,
+    );
+    if (step.kind === "unfilled") return plainScan("unfilled", 0, undefined, stop, target);
+    if (step.kind === "none") continue;
+    if (!filled) {
+      filled = true;
+      fillIndex = index;
+      fillTime = time;
     }
-    if (book.size > FLAT_SIZE && touchesStop(bar, direction, book.stop)) {
-      fillExit(book, time, book.stop, book.size);
-      return managedScan(managedOutcome(direction, book), maxFavorable, time, book);
-    }
-    if (book.size > FLAT_SIZE && touchesTarget(bar, direction, book.target)) {
-      fillExit(book, time, book.target, book.size);
+    maxFavorable = step.maxFavorable;
+    if (step.kind === "exit") {
+      if (book.size > FLAT_SIZE) {
+        fillExit(book, time, step.status === "win" ? book.target : book.stop, book.size);
+      }
       return managedScan(managedOutcome(direction, book), maxFavorable, time, book);
     }
     if (book.size <= FLAT_SIZE) {

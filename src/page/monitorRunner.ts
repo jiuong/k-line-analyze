@@ -27,6 +27,13 @@ import {
 import { isScoreFunctionId, isScoreJudgeId, assertScoreTarget } from "../strategy/scoreCatalog.js";
 import type { ScoreJudgeId } from "../strategy/scoreCatalog.js";
 import { timeframeSeconds, type Bar, type TimeFrame } from "../types/bars.js";
+import {
+  copyBarTouchPaths,
+  noteBarTouch,
+  pruneBarTouchPaths,
+  type BarTouchPaths,
+  type BarTouchSample,
+} from "../utils/barTouchPath.js";
 import type { SetupReport } from "../utils/setupMeasure.js";
 import { toTimeString } from "../utils/time.js";
 import { isTakeProfitName } from "../utils/takeProfit.js";
@@ -92,6 +99,7 @@ export type MonitorReviewFn = (
   bars: readonly Bar[],
   measureIds: readonly string[],
   options: ReviewRunOptions,
+  touchPaths?: BarTouchPaths,
 ) => Promise<SetupReport[]>;
 
 export type MonitorRunnerDeps = {
@@ -114,6 +122,7 @@ export class MonitorRunner {
   private running = false;
   private wake: (() => void) | undefined;
   private writeQueue: Promise<void> = Promise.resolve();
+  private readonly touchPaths = new Map<string, BarTouchSample[]>();
   private readonly listeners = new Set<(snapshot: MonitorSnapshot) => void>();
 
   constructor(deps: MonitorRunnerDeps) {
@@ -156,6 +165,7 @@ export class MonitorRunner {
       maxRiskRatio: request.maxRiskRatio,
     };
     this.bars = [];
+    this.touchPaths.clear();
     this.scanKey = undefined;
     const now = this.now();
     const detectFrom = toTimeString(barOpenUnix(now, request.timeframe));
@@ -266,6 +276,8 @@ export class MonitorRunner {
             });
       if (this.generation !== generation || !this.request || !this.session) return;
       this.bars = mergeSessionBars(this.bars, payload.data);
+      for (const bar of payload.data) noteBarTouch(this.touchPaths, bar, now);
+      pruneBarTouchPaths(this.touchPaths, this.bars);
       const active = this.request;
       this.session = pushMonitorEpoch(
         this.session,
@@ -287,7 +299,12 @@ export class MonitorRunner {
       const reports =
         active.measureIds.length === 0 || closed.length === 0
           ? []
-          : await this.deps.review(closed, active.measureIds, active.options);
+          : await this.deps.review(
+              closed,
+              active.measureIds,
+              active.options,
+              copyBarTouchPaths(this.touchPaths),
+            );
       if (this.generation !== generation || !this.request || !this.session) return;
       const currentKey = sessionOptionsKey(this.request.measureIds, this.request.options);
       if (currentKey !== optionsKey) {
@@ -346,7 +363,12 @@ export class MonitorRunner {
     const frozen: MonitorScanBatch[] = [];
     for (const group of groups.values()) {
       if (closed.length === 0 || group.measureIds.length === 0) continue;
-      const reports = await this.deps.review(closed, group.measureIds, group.options);
+      const reports = await this.deps.review(
+        closed,
+        group.measureIds,
+        group.options,
+        copyBarTouchPaths(this.touchPaths),
+      );
       if (this.generation !== generation) return undefined;
       frozen.push({ measureIds: group.measureIds, options: group.options, reports });
     }

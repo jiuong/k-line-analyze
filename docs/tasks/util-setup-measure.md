@@ -27,7 +27,7 @@
 - `resolveOutcome(bars, prices)`：`prices` 含 `direction`、`entry`、`stop`、`target`、`entryTime`
 - `summarizeTrades(trades)`：得到 `stats` 与 `byBasis`
 
-成交从 `entryTime` 那根的下一根开始：
+成交从 `entryTime` 那根开始：
 
 - `up` 用 `high >= entry` 成交，`down` 用 `low <= entry`
 - 尚未成交时只碰到止损，或数据结束仍未碰到入场：`unfilled`

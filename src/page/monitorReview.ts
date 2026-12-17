@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import type { Bar } from "../types/bars.js";
+import type { BarTouchPaths } from "../utils/barTouchPath.js";
 import type { SetupReport } from "../utils/setupMeasure.js";
 import { bundleWorker } from "./bundleWorker.js";
 import type { MonitorReviewRequest } from "./monitorReviewScan.js";
@@ -68,6 +69,7 @@ export function reviewMonitorBars(
   bars: readonly Bar[],
   measureIds: readonly string[],
   options?: ReviewRunOptions,
+  touchPaths?: BarTouchPaths,
 ): Promise<SetupReport[]> {
   if (measureIds.length === 0 || bars.length === 0) return Promise.resolve([]);
   const id = ++seq;
@@ -80,6 +82,7 @@ export function reviewMonitorBars(
           bars: [...bars],
           measureIds: [...measureIds],
           options,
+          touchPaths,
         } satisfies MonitorReviewRequest);
       })
       .catch((err: unknown) => {

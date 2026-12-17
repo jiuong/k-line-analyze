@@ -3,7 +3,12 @@ import { reviewClosedBars, type MonitorReviewRequest } from "./monitorReviewScan
 
 parentPort?.on("message", (message: MonitorReviewRequest) => {
   try {
-    const reports = reviewClosedBars(message.bars, message.measureIds, message.options);
+    const reports = reviewClosedBars(
+      message.bars,
+      message.measureIds,
+      message.options,
+      message.touchPaths,
+    );
     parentPort?.postMessage({ id: message.id, reports });
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);

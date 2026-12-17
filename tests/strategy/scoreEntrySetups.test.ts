@@ -90,7 +90,7 @@ describe("scoreEntrySetups", () => {
   });
 
   it("keeps an unfilled stop order out of the rates", () => {
-    const bars = [bar(0, 11, 9), bar(1, 9, 7)];
+    const bars = [bar(0, 9.5, 9), bar(1, 9, 7)];
     const report = scoreEntrySetups(bars, {
       from: time(0),
       functionId: "measureSecondEntry",

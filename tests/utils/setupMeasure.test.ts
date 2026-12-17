@@ -15,6 +15,7 @@ import {
   type SetupTrade,
 } from "../../src/utils/setupMeasure.js";
 import { toTimeString } from "../../src/utils/time.js";
+import { withBarTouchPaths } from "../../src/utils/barTouchPath.js";
 
 const T0 = 1_700_000_000;
 
@@ -118,8 +119,47 @@ describe("resolveOutcome", () => {
     ).toBe("loss");
   });
 
+  it("orders touches inside the entry bar by poll samples", () => {
+    const bars = [bar(0, 11, 7)];
+    const prices = {
+      direction: "up" as const,
+      entry: 10,
+      stop: 8,
+      target: 14,
+      entryTime: time(0),
+    };
+    const stopFirst = withBarTouchPaths(
+      { [time(0)]: [{ at: 1, high: 9.5, low: 7 }, { at: 2, high: 11, low: 7 }] },
+      () => resolveOutcome(bars, prices),
+    );
+    const entryFirst = withBarTouchPaths(
+      { [time(0)]: [{ at: 1, high: 11, low: 9 }, { at: 2, high: 11, low: 7 }] },
+      () => resolveOutcome(bars, prices),
+    );
+    const targetFirst = withBarTouchPaths(
+      { [time(0)]: [{ at: 1, high: 15, low: 9.5 }, { at: 2, high: 15, low: 7 }] },
+      () => resolveOutcome(bars, prices),
+    );
+    expect(stopFirst).toBe("unfilled");
+    expect(entryFirst).toBe("loss");
+    expect(targetFirst).toBe("win");
+  });
+
+  it("marks loss when the entry bar fills and a later bar hits the stop", () => {
+    const bars = [bar(0, 11, 9.5), bar(1, 10.2, 7)];
+    expect(
+      resolveOutcome(bars, {
+        direction: "up",
+        entry: 10,
+        stop: 8,
+        target: 14,
+        entryTime: time(0),
+      }),
+    ).toBe("loss");
+  });
+
   it("marks unfilled when the stop is hit before entry", () => {
-    const bars = [bar(0, 10, 9), bar(1, 9.5, 7), bar(2, 12, 10)];
+    const bars = [bar(0, 9.4, 9), bar(1, 9.5, 7), bar(2, 12, 10)];
     expect(
       resolveOutcome(bars, {
         direction: "up",
@@ -132,7 +172,7 @@ describe("resolveOutcome", () => {
   });
 
   it("marks unfilled when entry is never touched", () => {
-    const bars = [bar(0, 10, 9), bar(1, 9.8, 9.2), bar(2, 9.7, 9.1)];
+    const bars = [bar(0, 9.5, 9), bar(1, 9.8, 9.2), bar(2, 9.7, 9.1)];
     expect(
       resolveOutcome(bars, {
         direction: "up",
@@ -259,7 +299,7 @@ describe("resolveTradeResult maxFavorable", () => {
   });
 
   it("leaves maxFavorable at 0 when unfilled", () => {
-    const bars = [bar(0, 10, 9), bar(1, 9.5, 7)];
+    const bars = [bar(0, 9.5, 9), bar(1, 9.4, 7)];
     expect(
       resolveTradeResult(bars, {
         direction: "up",
@@ -309,7 +349,7 @@ describe("settleSetup maxRewardRisk", () => {
   });
 
   it("leaves maxRewardRisk null when unfilled", () => {
-    const bars = [bar(0, 10, 9), bar(1, 9.5, 7)];
+    const bars = [bar(0, 9.5, 9), bar(1, 9.4, 7)];
     const report = measureReport("measureSecondEntry", bars, [
       {
         basis: "high1",
@@ -471,7 +511,7 @@ describe("scanTrade", () => {
         return [{ kind: "adjust", stop: 9.5, target: 14 }];
       },
     });
-    expect(judged).toEqual([bars[1]!.time]);
+    expect(judged).toEqual([bars[0]!.time, bars[1]!.time]);
     expect(scan.status).toBe("loss");
     expect(scan.exitTime).toBe(time(2));
     expect(scan.activeStop).toBe(9.5);
@@ -530,7 +570,7 @@ describe("scanTrade", () => {
         return [{ kind: "exit", fraction: 0.5, price: state.bar.close }];
       },
     });
-    expect(judged).toEqual([bars[1]!.time]);
+    expect(judged).toEqual([bars[0]!.time, bars[1]!.time]);
     expect(scan.status).toBe("win");
     expect(scan.sizeMarks).toEqual([
       {
@@ -566,10 +606,10 @@ describe("scanTrade", () => {
         return [{ kind: "exit", fraction: 1, price: state.bar.close }];
       },
     });
-    expect(judged).toEqual([bars[1]!.time]);
-    expect(scan.status).toBe("win");
+    expect(judged).toEqual([bars[0]!.time]);
+    expect(scan.status).toBe("loss");
     expect(scan.remainingSize).toBe(0);
-    expect(scan.exitTime).toBe(time(1));
+    expect(scan.exitTime).toBe(time(0));
   });
 
   it("fills a resting add on the next bar that trades its price", () => {
