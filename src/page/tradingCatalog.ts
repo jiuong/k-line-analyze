@@ -6,6 +6,10 @@ import { isTimeFrame } from "../types/bars.js";
 export type CatalogOption = {
   code: string;
   label: string;
+  /** Account currency per 1.0 price move, per 1 lot, when the quote is the account currency. */
+  contractSize?: number;
+  /** Smallest lot, used to floor a new position. */
+  minLot?: number;
 };
 
 export type TradingCatalog = {
@@ -66,8 +70,29 @@ function parseOptions(value: unknown, field: string): CatalogOption[] {
     if (typeof label !== "string" || !label.trim()) {
       throw new Error(`trading.json ${field}[${index}] needs a label`);
     }
-    return { code: code.trim(), label: label.trim() };
+    const contractSize = optionalPositive(item, "contractSize", field, index);
+    const minLot = optionalPositive(item, "minLot", field, index);
+    return {
+      code: code.trim(),
+      label: label.trim(),
+      ...(contractSize !== undefined ? { contractSize } : {}),
+      ...(minLot !== undefined ? { minLot } : {}),
+    };
   });
+}
+
+function optionalPositive(
+  item: object,
+  key: "contractSize" | "minLot",
+  field: string,
+  index: number,
+): number | undefined {
+  const value = (item as { contractSize?: unknown; minLot?: unknown })[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`trading.json ${field}[${index}] ${key} must be a positive number`);
+  }
+  return value;
 }
 
 function parseTimeframes(value: unknown): CatalogOption[] {

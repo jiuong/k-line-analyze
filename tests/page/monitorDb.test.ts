@@ -87,6 +87,20 @@ describe("monitor db", () => {
     expect(detail?.summary.count).toBe(0);
     expect(detail?.summary.equity).toBe(10_000);
   });
+
+  it("keeps the frozen contract and point value", async () => {
+    const db = await tempDb();
+    const session = emptySession("session-1", "gold");
+    session.contract = { contractSize: 100, minLot: 0.01 };
+    session.startingCapital = 1000;
+    session.maxRiskRatio = 0.04;
+    const booked = withWin(session);
+    db.saveSession(booked, { status: "stopped", stoppedAt: "2024-01-03T00:00:00Z" });
+    const stored = db.readSession("session-1");
+    expect(stored?.session.contract).toEqual({ contractSize: 100, minLot: 0.01 });
+    expect(stored?.session.trades[0]?.quotePerPoint).toBe(100);
+    expect(stored?.session.trades[0]?.positionSize).toBe(0.2);
+  });
 });
 
 function emptySession(id: string, name: string): MonitorSessionFile {

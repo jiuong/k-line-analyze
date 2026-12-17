@@ -74,6 +74,7 @@ function runnerFor(options: {
   batches: MonitorBarBatch[];
   review?: (bars: readonly Bar[], measureIds: readonly string[]) => SetupReport[];
   now?: () => number;
+  spec?: { code: string; contractSize: number; minLot: number } | null;
 }) {
   const writes: MonitorSessionFile[] = [];
   const reviews: Bar[][] = [];
@@ -96,6 +97,9 @@ function runnerFor(options: {
     writeSession: async (session) => {
       writes.push(structuredClone(session));
     },
+    ...(options.spec !== undefined
+      ? { loadSymbolSpec: async () => options.spec ?? null }
+      : {}),
   });
   return { runner, reviews, writes, queries, fetches: () => fetchCount };
 }
@@ -137,6 +141,22 @@ describe("MonitorRunner", () => {
     await vi.waitUntil(() => runner.snapshot().bars[2]?.close === 2);
     expect(reviews).toHaveLength(1);
     expect(runner.snapshot().status).toBe("mt5 · 3 根");
+  });
+
+  it("freezes the catalog contract and rejects a symbol without one", async () => {
+    const { runner, writes } = runnerFor({
+      batches: [{ data: [bar(0), bar(300)], source: "mt5" }],
+      spec: { code: "XAUUSD", contractSize: 100, minLot: 0.01 },
+    });
+    open.push(runner);
+    await firstBars(runner);
+    expect(writes[0]?.contract).toEqual({ contractSize: 100, minLot: 0.01 });
+    const missing = runnerFor({
+      batches: [{ data: [bar(0)], source: "mt5" }],
+      spec: null,
+    });
+    open.push(missing.runner);
+    await expect(missing.runner.start({ ...request, name: "other" })).rejects.toThrow(/contract size/);
   });
 
   it("fetches again when the checked measures change and does not review an empty list", async () => {

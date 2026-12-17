@@ -2,6 +2,7 @@ import type { ReviewRunOptions } from "./reviewModel.js";
 import type { ScoreJudgeId } from "../strategy/scoreCatalog.js";
 import type { TimeFrame } from "../types/bars.js";
 import { isTimeFrame } from "../types/bars.js";
+import { lotsForRisk, type SymbolContract } from "./symbolSpec.js";
 import { toEast8TimeString } from "../utils/time.js";
 import {
   scoreTradeStats,
@@ -34,8 +35,13 @@ export type MonitorTradeRecord = {
   judges?: readonly ScoreJudgeId[];
   /** Review options in force when this trade was accepted. */
   options?: ReviewRunOptions;
-  /** Cash size frozen at fill. Unit-scan PnL is multiplied by this. */
+  /**
+   * Frozen at fill. With `quotePerPoint`, this is standard lots.
+   * Without it, this is account currency per 1.0 price move.
+   */
   positionSize?: number;
+  /** Account currency per 1.0 price move, per 1 lot. Absent on older rows. */
+  quotePerPoint?: number;
 };
 
 export type MonitorEpoch = {
@@ -79,6 +85,8 @@ export type MonitorSessionFile = {
   startingCapital: number;
   /** Fraction of equity risked on the initial stop. `0.01` is 1%. */
   maxRiskRatio: number;
+  /** Lot spec frozen at start. Absent on older sessions, which keep unit sizing. */
+  contract?: SymbolContract;
   detectFrom: string;
   epochs: MonitorEpoch[];
   trades: MonitorTradeRecord[];
@@ -497,6 +505,7 @@ export function monitorCashPnl(row: MonitorTradeRecord): number | null {
   const unit = tradeCashPnl(row.trade);
   if (unit === null) return null;
   if (row.positionSize === undefined) return unit;
+  if (row.quotePerPoint !== undefined) return unit * row.positionSize * row.quotePerPoint;
   return unit * row.positionSize;
 }
 
@@ -558,6 +567,7 @@ export function createMonitorSession(input: {
   timeframe: TimeFrame;
   startingCapital: number;
   maxRiskRatio: number;
+  contract?: SymbolContract;
   detectFrom: string;
   measureIds: readonly string[];
   options: ReviewRunOptions;
@@ -570,6 +580,7 @@ export function createMonitorSession(input: {
     timeframe: input.timeframe,
     startingCapital: input.startingCapital,
     maxRiskRatio: input.maxRiskRatio,
+    ...(input.contract !== undefined ? { contract: { ...input.contract } } : {}),
     detectFrom: input.detectFrom,
     epochs: [
       {
@@ -652,7 +663,7 @@ export function applyMonitorScans(
     if (previous.trade.outcome === "win" || previous.trade.outcome === "loss") continue;
     const next = scanTrade(previous, input.current, input.frozen);
     if (next === undefined) continue;
-    const updated = adoptScan(previous, next, session.maxRiskRatio, equity);
+    const updated = adoptScan(previous, next, session, equity);
     if (updated === undefined) continue;
     trades[index] = updated.row;
     events.push(...updated.events);
@@ -673,13 +684,7 @@ export function applyMonitorScans(
   }
   fresh.sort((left, right) => left.trade.signalTime.localeCompare(right.trade.signalTime));
   for (const item of fresh) {
-    const accepted = acceptTrade(
-      item.functionId,
-      item.trade,
-      input.current.options,
-      session.maxRiskRatio,
-      equity,
-    );
+    const accepted = acceptTrade(item.functionId, item.trade, input.current.options, session, equity);
     if (accepted === undefined) {
       known.delete(monitorTradeKey(item.functionId, item.trade));
       continue;
@@ -740,6 +745,7 @@ export function parseMonitorSessionFile(value: unknown): MonitorSessionFile {
   if (typeof maxRiskRatio !== "number" || !Number.isFinite(maxRiskRatio) || maxRiskRatio <= 0 || maxRiskRatio > 1) {
     throw new MonitorJournalError(400, "maxRiskRatio must be greater than 0 and at most 1");
   }
+  const contract = parseContract(row.contract);
   if (typeof row.detectFrom !== "string" || row.detectFrom === "") {
     throw new MonitorJournalError(400, "session detectFrom is required");
   }
@@ -757,6 +763,7 @@ export function parseMonitorSessionFile(value: unknown): MonitorSessionFile {
     timeframe,
     startingCapital,
     maxRiskRatio,
+    ...(contract !== undefined ? { contract } : {}),
     detectFrom: row.detectFrom,
     epochs: row.epochs.map(parseEpoch),
     trades: row.trades.map(parseSessionTrade),
@@ -769,39 +776,63 @@ function acceptTrade(
   functionId: string,
   trade: SetupTrade,
   options: ReviewRunOptions,
-  maxRiskRatio: number,
+  session: MonitorSessionFile,
   equity: number,
 ): { row: MonitorTradeRecord; events: MonitorEvent[]; equityDelta: number } | undefined {
   const filled = trade.outcome !== "unfilled";
-  let positionSize: number | undefined;
-  if (filled) {
-    const sized = positionSizeForRisk(equity, maxRiskRatio, trade.risk);
-    if (sized === null) return undefined;
-    positionSize = sized;
-  }
-  const row = recordFromScan(functionId, trade, options, positionSize);
+  const sized = filled ? sizeFilled(session, trade, equity) : undefined;
+  if (filled && sized === null) return undefined;
+  const row = recordFromScan(functionId, trade, options, sized ?? undefined);
   return finishRecord(undefined, row);
 }
 
 function adoptScan(
   previous: MonitorTradeRecord,
   trade: SetupTrade,
-  maxRiskRatio: number,
+  session: MonitorSessionFile,
   equity: number,
 ): { row: MonitorTradeRecord; events: MonitorEvent[]; equityDelta: number } | undefined {
   const filled = trade.outcome !== "unfilled";
-  let positionSize = previous.positionSize;
-  if (filled && positionSize === undefined) {
-    const sized = positionSizeForRisk(equity, maxRiskRatio, trade.risk);
-    if (sized === null) return undefined;
-    positionSize = sized;
+  let sized: { positionSize: number; quotePerPoint?: number } | undefined;
+  if (filled && previous.positionSize === undefined) {
+    const next = sizeFilled(session, trade, equity);
+    if (next === null) return undefined;
+    sized = next;
+  } else if (previous.positionSize !== undefined) {
+    sized = {
+      positionSize: previous.positionSize,
+      ...(previous.quotePerPoint !== undefined ? { quotePerPoint: previous.quotePerPoint } : {}),
+    };
   }
   const row: MonitorTradeRecord = {
     ...previous,
     trade: copyTrade(trade),
-    ...(positionSize !== undefined ? { positionSize } : {}),
+    ...(sized !== undefined ? { positionSize: sized.positionSize } : {}),
+    ...(sized?.quotePerPoint !== undefined ? { quotePerPoint: sized.quotePerPoint } : {}),
   };
   return finishRecord(previous, row);
+}
+
+function sizeFilled(
+  session: MonitorSessionFile,
+  trade: SetupTrade,
+  equity: number,
+): { positionSize: number; quotePerPoint?: number } | null {
+  if (session.contract) {
+    const sized = lotsForRisk({
+      equity,
+      maxRiskRatio: session.maxRiskRatio,
+      priceRisk: trade.risk,
+      entry: trade.entry,
+      symbol: session.symbol,
+      contract: session.contract,
+    });
+    if (sized === null) return null;
+    return { positionSize: sized.lots, quotePerPoint: sized.quotePerPoint };
+  }
+  const sized = positionSizeForRisk(equity, session.maxRiskRatio, trade.risk);
+  if (sized === null) return null;
+  return { positionSize: sized };
 }
 
 function finishRecord(
@@ -846,7 +877,7 @@ function recordFromScan(
   functionId: string,
   trade: SetupTrade,
   options: ReviewRunOptions,
-  positionSize: number | undefined,
+  sized: { positionSize: number; quotePerPoint?: number } | undefined,
 ): MonitorTradeRecord {
   const copied = copyOptions(options);
   return {
@@ -854,7 +885,8 @@ function recordFromScan(
     functionId,
     judges: [...(copied.judges ?? [])],
     options: copied,
-    ...(positionSize !== undefined ? { positionSize } : {}),
+    ...(sized !== undefined ? { positionSize: sized.positionSize } : {}),
+    ...(sized?.quotePerPoint !== undefined ? { quotePerPoint: sized.quotePerPoint } : {}),
     trade: copyTrade(trade),
   };
 }
@@ -887,6 +919,7 @@ function copyRecord(row: MonitorTradeRecord): MonitorTradeRecord {
     ...(row.judges !== undefined ? { judges: [...row.judges] } : {}),
     ...(row.options !== undefined ? { options: copyOptions(row.options) } : {}),
     ...(row.positionSize !== undefined ? { positionSize: row.positionSize } : {}),
+    ...(row.quotePerPoint !== undefined ? { quotePerPoint: row.quotePerPoint } : {}),
   };
 }
 
@@ -988,13 +1021,33 @@ function parseOptions(value: unknown): ReviewRunOptions {
 function parseSessionTrade(value: unknown): MonitorTradeRecord {
   const record = parseRecord(value);
   if (!value || typeof value !== "object") return record;
-  const row = value as { judges?: unknown; options?: unknown; positionSize?: unknown };
+  const row = value as {
+    judges?: unknown;
+    options?: unknown;
+    positionSize?: unknown;
+    quotePerPoint?: unknown;
+  };
   if (Array.isArray(row.judges)) {
     record.judges = row.judges.filter((id): id is ScoreJudgeId => typeof id === "string");
   }
   if (row.options !== undefined) record.options = parseOptions(row.options);
   if (row.positionSize !== undefined) record.positionSize = finite(row.positionSize, "positionSize");
+  if (row.quotePerPoint !== undefined) record.quotePerPoint = finite(row.quotePerPoint, "quotePerPoint");
   return record;
+}
+
+function parseContract(value: unknown): SymbolContract | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new MonitorJournalError(400, "contract is invalid");
+  }
+  const row = value as { contractSize?: unknown; minLot?: unknown };
+  const contractSize = finite(row.contractSize, "contractSize");
+  const minLot = finite(row.minLot, "minLot");
+  if (!(contractSize > 0) || !(minLot > 0)) {
+    throw new MonitorJournalError(400, "contract size and min lot must be greater than 0");
+  }
+  return { contractSize, minLot };
 }
 
 function parseEvent(value: unknown): MonitorEvent {

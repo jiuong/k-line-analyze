@@ -1,6 +1,6 @@
 # live-monitor
 
-Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`, `monitor-epoch-start`, `monitor-session-delete`, `monitor-entry-fill`.
+Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`, `monitor-epoch-start`, `monitor-session-delete`, `monitor-entry-fill`, `monitor-symbol-lots`.
 
 页面：[`web/monitor.html`](../../web/monitor.html)。纸面监控，不下单。拉取和分析在开发服务进程里。可以同时跑多路命名会话。页面隐藏或关闭后，进行中的会话仍继续，直到点「停止」或开发服务退出。退出后这些会话标成已停止，下次启动不自动恢复轮询。
 
@@ -18,7 +18,9 @@ Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-
 
 `POST /api/monitor/session` 还要 `name`、`startingCapital`（大于 0）和 `maxRiskPercent`（大于 0 且不超过 100）。库里存比例 `maxRiskPercent / 100`。开始新增一路，不停止其它路。返回 `{ id, name, running: true }`。
 
-权益 = 起始资金 + 已平仓现金盈亏。成交时冻结 `positionSize = 权益 × 比例 / 价格风险`。打到入场止损时，这一份仓位的亏损等于当时权益乘以比例。扫描内部仍是单位仓位 1，现金盈亏再乘 `positionSize`。judge 加仓的 1 份因此等于再加一份同样的 `positionSize`，止损亏损可以超过一笔上限。权益不大于 0，或价格风险不大于 0，则不新开。同时持仓的新单各自按当时权益计算。价格每变动 1，盈亏按 1 个账户货币单位计。
+权益 = 起始资金 + 已平仓现金盈亏。新会话按品种合约开标准手。`trading.json` 的 `contractSize` 是 1 手在价格走 1 时的账户货币盈亏。XAUUSD 是 100。品种代码去掉 `+` 等后缀后对上目录。代码是 `USD` 加三个字母（如 USDJPY）时，每点价值是 `contractSize / 入场价`，保证金是 `手数 × contractSize / 50`。其余品种每点价值就是 `contractSize`，保证金是 `手数 × contractSize × 入场价 / 50`。杠杆固定 50。
+
+手数 = `权益 × 比例 / (价格风险 × 每点价值)`，不超过保证金刚好用满权益的手数，再按 `minLot` 向下取整。小于最小手数则不新开。成交时冻结 `positionSize`（标准手）和 `quotePerPoint`。现金盈亏 = 单位盈亏 × 手数 × `quotePerPoint`。取整前打满入场止损的亏损等于当时权益乘以比例；取整和保证金上限会让实际亏损小于等于这一份。judge 加仓的 1 份仍是再加一份同样的手数。没有合约规格的品种不能开新会话。没有 `quotePerPoint` 的旧单仍是 `positionSize = 权益 × 比例 / 价格风险`，价格每走 1 盈亏这份数量。扫描内部仍是单位仓位 1。权益不大于 0，或价格风险不大于 0，则不新开。同时持仓的新单各自按当时权益计算。
 
 每笔成交写一条 `entry` 事件，平仓写一条 `exit` 事件，都带 `functionId` 和该笔入场时的 judge。已平仓记录不再改写。扫描里消失的信号也不删除。
 
@@ -43,9 +45,10 @@ type MonitorSessionFile = {
   timeframe: TimeFrame;
   startingCapital: number;
   maxRiskRatio: number;
+  contract?: { contractSize: number; minLot: number };
   detectFrom: string;
   epochs: { from: string; measureIds: string[]; options: ReviewRunOptions }[];
-  trades: { key: string; functionId: string; judges: string[]; options: ReviewRunOptions; positionSize?: number; trade: SetupTrade }[];
+  trades: { key: string; functionId: string; judges: string[]; options: ReviewRunOptions; positionSize?: number; quotePerPoint?: number; trade: SetupTrade }[];
   events: (
     | { kind: "entry"; time: string; key: string; functionId: string; judges: string[]; positionSize: number }
     | { kind: "exit"; time: string; key: string; functionId: string; judges: string[]; outcome: "win" | "loss"; cashPnl: number }
@@ -71,7 +74,7 @@ type MonitorJournalFile = {
 - 删除把 key 写入 `deleted` 并去掉该行。下次扫描不得复活。
 - `GET /api/monitor/journal` 没有文件时返回空日志。坏 JSON 返回 500，不覆盖原文件。`PUT` 仍可写回校验后的日志。监控页的删除走 `POST /api/monitor/session/delete`，带会话 id。进行中的会话会记入 `deleted`，下次扫描不得复活。已停止的会话同样改数据库里的明细和汇总。`POST /api/monitor/session` 开始，`PATCH` 改当前这一路的勾选，`DELETE /api/monitor/session?id=` 停止这一路。
 
-表在 K 线下方，分成进行中（`open` / `unfilled`）和已完成（`win` / `loss`）。列：形态、basis、方向、judge、入场、当前止损、当前止盈、离场、状态、删除。表上方写出会话名称、东八区开始时间和权益，以及全部记录的单数、已平仓交易的平均胜率、平均盈亏比（赢单平均 R / 输单平均 R 的绝对值）和总盈亏。汇总在写入时算好存进 `summaries`。没有已平仓交易时后三项比率是 `—`。有 `positionSize` 时总盈亏是单位盈亏乘这份仓位；否则赢单用计划盈利，输单用 `-risk`。
+表在 K 线下方，分成进行中（`open` / `unfilled`）和已完成（`win` / `loss`）。列：形态、basis、方向、judge、入场、当前止损、当前止盈、离场、状态、删除。表上方写出会话名称、东八区开始时间和权益，以及全部记录的单数、已平仓交易的平均胜率、平均盈亏比（赢单平均 R / 输单平均 R 的绝对值）和总盈亏。汇总在写入时算好存进 `summaries`。没有已平仓交易时后三项比率是 `—`。有 `positionSize` 且有 `quotePerPoint` 时，总盈亏是单位盈亏乘手数再乘每点价值。只有 `positionSize` 的旧单仍是单位盈亏乘这份仓位。否则赢单用计划盈利，输单用 `-risk`。
 
 ## 离场价
 

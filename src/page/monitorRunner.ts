@@ -37,6 +37,7 @@ import {
 import type { SetupReport } from "../utils/setupMeasure.js";
 import { toTimeString } from "../utils/time.js";
 import { isTakeProfitName } from "../utils/takeProfit.js";
+import type { SymbolSpec } from "./symbolSpec.js";
 
 export class MonitorSessionError extends Error {
   readonly status: number;
@@ -106,6 +107,8 @@ export type MonitorRunnerDeps = {
   fetchBars: MonitorFetchBars;
   review: MonitorReviewFn;
   writeSession: (session: MonitorSessionFile) => Promise<void>;
+  /** When set, a symbol without a contract does not start. */
+  loadSymbolSpec?: (symbol: string) => Promise<SymbolSpec | null>;
   now?: () => number;
   intervalMs?: number;
   createId?: () => string;
@@ -169,6 +172,11 @@ export class MonitorRunner {
     this.scanKey = undefined;
     const now = this.now();
     const detectFrom = toTimeString(barOpenUnix(now, request.timeframe));
+    const spec = this.deps.loadSymbolSpec ? await this.deps.loadSymbolSpec(request.symbol) : null;
+    if (this.generation !== generation) return;
+    if (this.deps.loadSymbolSpec && !spec) {
+      throw new MonitorSessionError(400, `symbol ${request.symbol} has no contract size`);
+    }
     this.session = createMonitorSession({
       id: this.deps.createId ? this.deps.createId() : randomUUID(),
       name: request.name,
@@ -177,6 +185,7 @@ export class MonitorRunner {
       timeframe: request.timeframe,
       startingCapital: request.startingCapital,
       maxRiskRatio: request.maxRiskRatio,
+      ...(spec ? { contract: { contractSize: spec.contractSize, minLot: spec.minLot } } : {}),
       detectFrom,
       measureIds: request.measureIds,
       options: request.options,

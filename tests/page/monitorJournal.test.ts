@@ -238,6 +238,78 @@ describe("session risk", () => {
     expect(next).toBe(49.5);
   });
 
+  it("sizes a contracted symbol in lots and scales cash by the point value", () => {
+    const session = createMonitorSession({
+      id: "session-1",
+      name: "gold",
+      startedAt: early,
+      symbol: "XAUUSD",
+      timeframe: "M5",
+      startingCapital: 1000,
+      maxRiskRatio: 0.04,
+      contract: { contractSize: 100, minLot: 0.01 },
+      detectFrom: inside,
+      measureIds: ["measureSecondEntry"],
+      options: { judges: ["judgeDoji"] },
+    });
+    const next = applyMonitorScans(session, {
+      currentFrom: inside,
+      current: {
+        measureIds: ["measureSecondEntry"],
+        options: { judges: ["judgeDoji"] },
+        reports: [
+          report("measureSecondEntry", [
+            trade({
+              basis: "high1",
+              outcome: "loss",
+              signalTime: inside,
+              entry: 3630,
+              stop: 3622,
+              risk: 8,
+              activeStop: 3622,
+            }),
+          ]),
+        ],
+      },
+      frozen: [],
+    });
+    const row = next.trades[0];
+    expect(row?.positionSize).toBe(0.05);
+    expect(row?.quotePerPoint).toBe(100);
+    expect(monitorCashPnl(row!)).toBe(-40);
+    expect(sessionEquity(next)).toBe(960);
+  });
+
+  it("skips a fill that is smaller than the minimum lot", () => {
+    const session = createMonitorSession({
+      id: "session-1",
+      name: "gold",
+      startedAt: early,
+      symbol: "XAUUSD",
+      timeframe: "M5",
+      startingCapital: 10,
+      maxRiskRatio: 0.04,
+      contract: { contractSize: 100, minLot: 0.01 },
+      detectFrom: inside,
+      measureIds: ["measureSecondEntry"],
+      options: { judges: ["judgeDoji"] },
+    });
+    const next = applyMonitorScans(session, {
+      currentFrom: inside,
+      current: {
+        measureIds: ["measureSecondEntry"],
+        options: { judges: ["judgeDoji"] },
+        reports: [
+          report("measureSecondEntry", [
+            trade({ basis: "high1", outcome: "loss", signalTime: inside, entry: 3630, risk: 8 }),
+          ]),
+        ],
+      },
+      frozen: [],
+    });
+    expect(next.trades).toEqual([]);
+  });
+
   it("keeps an open trade on its own judges and records the new signal once", () => {
     const session = sampleSession();
     const open = trade({

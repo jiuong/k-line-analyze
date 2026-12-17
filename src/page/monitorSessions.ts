@@ -1,4 +1,6 @@
 import { reviewMonitorBars } from "./monitorReview.js";
+import { specFromCatalog } from "./symbolSpec.js";
+import { loadTradingCatalog, type TradingCatalog } from "./tradingCatalog.js";
 import {
   isDuplicateSessionName,
   openMonitorDb,
@@ -169,10 +171,15 @@ export class MonitorSessionHub {
 export function createLiveMonitorHub(storeRoot?: string): MonitorSessionHub {
   const db = openMonitorDb(storeRoot);
   db.retireRunning(toTimeString(Math.floor(Date.now() / 1000)));
+  let catalog: TradingCatalog | undefined;
   const hub = new MonitorSessionHub({
     db,
     createRunner: () =>
       new MonitorRunner({
+        loadSymbolSpec: async (symbol) => {
+          catalog ??= await loadTradingCatalog();
+          return specFromCatalog(catalog.symbols, symbol);
+        },
         fetchBars: async (query) => {
           const result = await loadBarsForQuery({
             symbol: query.symbol,

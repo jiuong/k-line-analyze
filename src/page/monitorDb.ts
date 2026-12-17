@@ -47,6 +47,7 @@ type SessionRow = {
   last_bar_time: string | null;
   starting_capital: number;
   max_risk_ratio: number;
+  contract: string | null;
   status: string;
   epochs: string;
   deleted: string;
@@ -64,6 +65,7 @@ type TradeRow = {
   judges: string;
   options: string;
   position_size: number | null;
+  quote_per_point: number | null;
   trade: string;
 };
 
@@ -79,6 +81,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   last_bar_time TEXT,
   starting_capital REAL NOT NULL,
   max_risk_ratio REAL NOT NULL,
+  contract TEXT,
   status TEXT NOT NULL,
   epochs TEXT NOT NULL,
   deleted TEXT NOT NULL,
@@ -91,6 +94,7 @@ CREATE TABLE IF NOT EXISTS trades (
   judges TEXT NOT NULL,
   options TEXT NOT NULL,
   position_size REAL,
+  quote_per_point REAL,
   trade TEXT NOT NULL,
   PRIMARY KEY (session_id, key),
   FOREIGN KEY (session_id) REFERENCES sessions(id)
@@ -113,6 +117,8 @@ export class MonitorDb {
     mkdirSync(path.dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
     this.db.exec(SCHEMA);
+    ensureColumn(this.db, "sessions", "contract", "TEXT");
+    ensureColumn(this.db, "trades", "quote_per_point", "REAL");
   }
 
   close(): void {
@@ -146,8 +152,8 @@ export class MonitorDb {
       this.db.prepare(
         `INSERT INTO sessions (
           id, name, symbol, timeframe, started_at, detect_from, stopped_at, last_bar_time,
-          starting_capital, max_risk_ratio, status, epochs, deleted, events
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          starting_capital, max_risk_ratio, contract, status, epochs, deleted, events
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           symbol = excluded.symbol,
@@ -158,6 +164,7 @@ export class MonitorDb {
           last_bar_time = COALESCE(excluded.last_bar_time, sessions.last_bar_time),
           starting_capital = excluded.starting_capital,
           max_risk_ratio = excluded.max_risk_ratio,
+          contract = excluded.contract,
           status = excluded.status,
           epochs = excluded.epochs,
           deleted = excluded.deleted,
@@ -173,6 +180,7 @@ export class MonitorDb {
         meta.lastBarTime ?? null,
         checked.startingCapital,
         checked.maxRiskRatio,
+        checked.contract ? JSON.stringify(checked.contract) : null,
         meta.status,
         JSON.stringify(checked.epochs),
         JSON.stringify(checked.deleted),
@@ -180,8 +188,9 @@ export class MonitorDb {
       );
       this.db.prepare("DELETE FROM trades WHERE session_id = ?").run(checked.id);
       const insert = this.db.prepare(
-        `INSERT INTO trades (session_id, key, function_id, judges, options, position_size, trade)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO trades (
+          session_id, key, function_id, judges, options, position_size, quote_per_point, trade
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const row of checked.trades) {
         insert.run(
@@ -191,6 +200,7 @@ export class MonitorDb {
           JSON.stringify(row.judges ?? []),
           JSON.stringify(row.options ?? {}),
           row.positionSize ?? null,
+          row.quotePerPoint ?? null,
           JSON.stringify(row.trade),
         );
       }
@@ -242,7 +252,7 @@ export class MonitorDb {
     const row = this.sessionRow(id);
     if (!row) return null;
     const trades = this.db.prepare(
-      `SELECT key, function_id, judges, options, position_size, trade
+      `SELECT key, function_id, judges, options, position_size, quote_per_point, trade
        FROM trades WHERE session_id = ? ORDER BY key`,
     ).all(id) as unknown as TradeRow[];
     const session = sessionFromParts(row, trades);
@@ -258,7 +268,7 @@ export class MonitorDb {
     const row = this.sessionRow(id);
     if (!row) return null;
     const trades = this.db.prepare(
-      `SELECT key, function_id, judges, options, position_size, trade
+      `SELECT key, function_id, judges, options, position_size, quote_per_point, trade
        FROM trades WHERE session_id = ? ORDER BY key`,
     ).all(id) as unknown as TradeRow[];
     return {
@@ -339,6 +349,12 @@ export function isDuplicateSessionName(err: unknown): boolean {
   return err instanceof Error && err.message.includes("UNIQUE");
 }
 
+function ensureColumn(db: DatabaseSync, table: string, column: string, type: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (columns.some((item) => item.name === column)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+}
+
 function statusOf(value: string): SessionStatus {
   if (value === "running" || value === "stopped") return value;
   throw new MonitorJournalError(500, "session status is invalid");
@@ -353,6 +369,7 @@ function sessionFromParts(row: SessionRow, trades: readonly TradeRow[]): Monitor
     timeframe: row.timeframe,
     startingCapital: row.starting_capital,
     maxRiskRatio: row.max_risk_ratio,
+    ...(row.contract ? { contract: JSON.parse(row.contract) as unknown } : {}),
     detectFrom: row.detect_from,
     epochs: JSON.parse(row.epochs) as unknown,
     events: JSON.parse(row.events) as unknown,
@@ -363,6 +380,7 @@ function sessionFromParts(row: SessionRow, trades: readonly TradeRow[]): Monitor
       judges: JSON.parse(item.judges) as unknown,
       options: JSON.parse(item.options) as unknown,
       ...(item.position_size === null ? {} : { positionSize: item.position_size }),
+      ...(item.quote_per_point === null ? {} : { quotePerPoint: item.quote_per_point }),
       trade: JSON.parse(item.trade) as unknown,
     })),
   });
