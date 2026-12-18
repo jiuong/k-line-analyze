@@ -36,6 +36,7 @@ export type MonitorSessionDetail = MonitorSessionListItem & {
   lastBarTime: string | null;
   startingCapital: number;
   maxRiskRatio: number;
+  maxMarginRatio: number | null;
   measureIds: string[];
   options: ReviewRunOptions;
   journal: MonitorJournalFile;
@@ -52,6 +53,7 @@ type SessionRow = {
   last_bar_time: string | null;
   starting_capital: number;
   max_risk_ratio: number;
+  max_margin_ratio: number | null;
   contract: string | null;
   status: string;
   epochs: string;
@@ -86,6 +88,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   last_bar_time TEXT,
   starting_capital REAL NOT NULL,
   max_risk_ratio REAL NOT NULL,
+  max_margin_ratio REAL,
   contract TEXT,
   status TEXT NOT NULL,
   epochs TEXT NOT NULL,
@@ -123,6 +126,7 @@ export class MonitorDb {
     this.db = new DatabaseSync(file);
     this.db.exec(SCHEMA);
     ensureColumn(this.db, "sessions", "contract", "TEXT");
+    ensureColumn(this.db, "sessions", "max_margin_ratio", "REAL");
     ensureColumn(this.db, "trades", "quote_per_point", "REAL");
   }
 
@@ -157,8 +161,8 @@ export class MonitorDb {
       this.db.prepare(
         `INSERT INTO sessions (
           id, name, symbol, timeframe, started_at, detect_from, stopped_at, last_bar_time,
-          starting_capital, max_risk_ratio, contract, status, epochs, deleted, events
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          starting_capital, max_risk_ratio, max_margin_ratio, contract, status, epochs, deleted, events
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           symbol = excluded.symbol,
@@ -169,6 +173,7 @@ export class MonitorDb {
           last_bar_time = COALESCE(excluded.last_bar_time, sessions.last_bar_time),
           starting_capital = excluded.starting_capital,
           max_risk_ratio = excluded.max_risk_ratio,
+          max_margin_ratio = excluded.max_margin_ratio,
           contract = excluded.contract,
           status = excluded.status,
           epochs = excluded.epochs,
@@ -185,6 +190,7 @@ export class MonitorDb {
         meta.lastBarTime ?? null,
         checked.startingCapital,
         checked.maxRiskRatio,
+        checked.maxMarginRatio ?? null,
         checked.contract ? JSON.stringify(checked.contract) : null,
         meta.status,
         JSON.stringify(checked.epochs),
@@ -267,6 +273,7 @@ export class MonitorDb {
       lastBarTime: row.last_bar_time,
       startingCapital: session.startingCapital,
       maxRiskRatio: session.maxRiskRatio,
+      maxMarginRatio: session.maxMarginRatio ?? null,
       measureIds: [...(initial?.measureIds ?? [])],
       options: initial?.options ?? {},
       journal: sessionToJournal(session),
@@ -379,6 +386,7 @@ function sessionFromParts(row: SessionRow, trades: readonly TradeRow[]): Monitor
     timeframe: row.timeframe,
     startingCapital: row.starting_capital,
     maxRiskRatio: row.max_risk_ratio,
+    ...(row.max_margin_ratio === null ? {} : { maxMarginRatio: row.max_margin_ratio }),
     ...(row.contract ? { contract: JSON.parse(row.contract) as unknown } : {}),
     detectFrom: row.detect_from,
     epochs: JSON.parse(row.epochs) as unknown,

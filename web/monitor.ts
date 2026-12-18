@@ -24,6 +24,7 @@ type MonitorSessionView = {
   startedAt: string;
   startingCapital: number;
   maxRiskRatio: number;
+  maxMarginRatio: number | null;
   detectFrom: string;
   equity: number;
 };
@@ -55,6 +56,7 @@ type SessionDetail = SessionListItem & {
   lastBarTime: string | null;
   startingCapital: number;
   maxRiskRatio: number;
+  maxMarginRatio: number | null;
   measureIds: string[];
   options: ReviewRunOptions;
   journal: MonitorJournalFile;
@@ -65,6 +67,7 @@ const symbolSelect = document.querySelector<HTMLSelectElement>("#symbol");
 const timeframeSelect = document.querySelector<HTMLSelectElement>("#timeframe");
 const capitalInput = document.querySelector<HTMLInputElement>("#capital");
 const riskInput = document.querySelector<HTMLInputElement>("#risk-percent");
+const marginInput = document.querySelector<HTMLInputElement>("#margin-percent");
 const nameInput = document.querySelector<HTMLInputElement>("#session-name");
 const sessionToggle = document.querySelector<HTMLButtonElement>("#session-toggle");
 const sessionPanel = document.querySelector<HTMLElement>("#session-panel");
@@ -264,12 +267,17 @@ function reviewOptions(measureIds: readonly string[]): ReviewRunOptions {
 function sessionBody(): Record<string, unknown> | undefined {
   const capital = Number(capitalInput!.value);
   const riskPercent = Number(riskInput!.value);
+  const marginPercent = Number(marginInput!.value);
   if (!Number.isFinite(capital) || !(capital > 0)) {
     statusEl!.textContent = "起始资金必须大于 0";
     return undefined;
   }
   if (!Number.isFinite(riskPercent) || !(riskPercent > 0) || riskPercent > 100) {
     statusEl!.textContent = "单笔风险必须大于 0 且不超过 100";
+    return undefined;
+  }
+  if (!Number.isFinite(marginPercent) || !(marginPercent > 0) || marginPercent > 100) {
+    statusEl!.textContent = "持仓保证金必须大于 0 且不超过 100";
     return undefined;
   }
   const measureIds = selectedMeasures();
@@ -279,6 +287,7 @@ function sessionBody(): Record<string, unknown> | undefined {
     timeframe: timeframeSelect!.value.trim(),
     startingCapital: capital,
     maxRiskPercent: riskPercent,
+    maxMarginPercent: marginPercent,
     name: nameInput!.value,
     measureIds,
     ...(options.entryCount !== undefined ? { entryCount: options.entryCount } : {}),
@@ -478,6 +487,7 @@ async function showStopped(id: string): Promise<void> {
     startedAt: detail.startedAt,
     startingCapital: detail.startingCapital,
     maxRiskRatio: detail.maxRiskRatio,
+    maxMarginRatio: detail.maxMarginRatio,
     detectFrom: detail.detectFrom,
     equity: detail.summary.equity,
   };
@@ -487,6 +497,7 @@ async function showStopped(id: string): Promise<void> {
     timeframe: detail.timeframe,
     startingCapital: detail.startingCapital,
     maxRiskRatio: detail.maxRiskRatio,
+    maxMarginRatio: detail.maxMarginRatio,
     measureIds: detail.measureIds,
     options: detail.options,
   });
@@ -555,6 +566,7 @@ function adoptSession(snapshot: MonitorSnapshot): void {
     timeframe: snapshot.timeframe,
     startingCapital: snapshot.session.startingCapital,
     maxRiskRatio: snapshot.session.maxRiskRatio,
+    maxMarginRatio: snapshot.session.maxMarginRatio,
     measureIds: snapshot.measureIds,
     options: snapshot.options,
   });
@@ -566,6 +578,7 @@ function adoptConditions(input: {
   timeframe: string;
   startingCapital: number;
   maxRiskRatio: number;
+  maxMarginRatio: number | null;
   measureIds: readonly string[];
   options: ReviewRunOptions;
 }): void {
@@ -574,6 +587,7 @@ function adoptConditions(input: {
   timeframeSelect!.value = input.timeframe;
   capitalInput!.value = String(input.startingCapital);
   riskInput!.value = formatRiskPercent(input.maxRiskRatio);
+  marginInput!.value = input.maxMarginRatio === null ? "" : formatRiskPercent(input.maxMarginRatio);
   for (const box of Array.from(checksEl!.querySelectorAll<HTMLInputElement>("input[data-measure]"))) {
     box.checked = input.measureIds.includes(box.dataset.measure ?? "");
   }
@@ -676,7 +690,7 @@ function renderSection(title: string, rows: ReturnType<typeof monitorRows>["open
   }
   const table = document.createElement("table");
   const head = document.createElement("tr");
-  for (const label of ["形态", "Basis", "方向", "Judge", "入场", "止损", "止盈", "离场", "状态", ""]) {
+  for (const label of ["形态", "Basis", "方向", "Judge", "手数", "入场", "止损", "止盈", "离场", "状态", "盈亏", ""]) {
     const th = document.createElement("th");
     th.textContent = label;
     head.append(th);
@@ -691,11 +705,13 @@ function renderSection(title: string, rows: ReturnType<typeof monitorRows>["open
       row.basis,
       row.direction,
       judgeText(row.judges),
+      formatLots(row.lots),
       formatPrice(row.entry),
       formatPrice(row.stop),
       formatPrice(row.target),
       row.exit,
       row.status,
+      formatPnl(row.pnl),
     ]) {
       const td = document.createElement("td");
       td.textContent = cell;
@@ -778,6 +794,11 @@ function formatRate(value: number | null): string {
 function formatRatio(value: number | null): string {
   if (value === null) return "—";
   return value.toFixed(2);
+}
+
+function formatLots(value: number | null): string {
+  if (value === null) return "—";
+  return String(Math.round(value * 1e8) / 1e8);
 }
 
 function formatPnl(value: number | null): string {

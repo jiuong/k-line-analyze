@@ -100,6 +100,16 @@ describe("monitor db", () => {
     expect(stored?.session.contract).toEqual({ contractSize: 100, minLot: 0.01 });
     expect(stored?.session.trades[0]?.quotePerPoint).toBe(100);
     expect(stored?.session.trades[0]?.positionSize).toBe(0.2);
+    expect(stored?.session.maxMarginRatio).toBeUndefined();
+  });
+
+  it("stores the margin ratio", async () => {
+    const db = await tempDb();
+    const session = emptySession("session-1", "gold");
+    session.maxMarginRatio = 0.02;
+    db.saveSession(session, { status: "stopped", stoppedAt: "2024-01-03T00:00:00Z" });
+    expect(db.readSession("session-1")?.session.maxMarginRatio).toBe(0.02);
+    expect(db.detail("session-1")?.maxMarginRatio).toBe(0.02);
   });
 });
 

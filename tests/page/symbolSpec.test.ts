@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { lotsForRisk, specFromCatalog } from "../../src/page/symbolSpec.js";
+import { lotsForRisk, maxOpenLots, specFromCatalog } from "../../src/page/symbolSpec.js";
 
 const gold = { contractSize: 100, minLot: 0.01 };
 const yen = { contractSize: 100_000, minLot: 0.01 };
+
+describe("maxOpenLots", () => {
+  it("turns 2% of 1000 into 0.02 lots", () => {
+    expect(maxOpenLots(1000, 0.02)).toBe(0.02);
+  });
+});
 
 describe("lotsForRisk", () => {
   it("converts a gold stop into standard lots", () => {
@@ -41,6 +47,63 @@ describe("lotsForRisk", () => {
       contract: gold,
     });
     expect(sized).toEqual({ lots: 0.25, quotePerPoint: 100 });
+  });
+
+  it("caps total lots at the margin room", () => {
+    expect(
+      lotsForRisk({
+        equity: 1000,
+        maxRiskRatio: 0.04,
+        priceRisk: 8,
+        entry: 3630,
+        symbol: "XAUUSD",
+        contract: gold,
+        lotRoom: 0.02,
+      }),
+    ).toEqual({ lots: 0.02, quotePerPoint: 100 });
+  });
+
+  it("floors the margin room to the minimum lot", () => {
+    expect(
+      lotsForRisk({
+        equity: 1000,
+        maxRiskRatio: 0.04,
+        priceRisk: 8,
+        entry: 3630,
+        symbol: "XAUUSD",
+        contract: gold,
+        lotRoom: 0.015,
+      })?.lots,
+    ).toBe(0.01);
+  });
+
+  it("does not open when the margin room is below the minimum lot", () => {
+    expect(
+      lotsForRisk({
+        equity: 1000,
+        maxRiskRatio: 0.04,
+        priceRisk: 8,
+        entry: 3630,
+        symbol: "XAUUSD",
+        contract: gold,
+        lotRoom: 0.009,
+      }),
+    ).toBeNull();
+  });
+
+  it("splits the margin room across units already on the fill", () => {
+    expect(
+      lotsForRisk({
+        equity: 1000,
+        maxRiskRatio: 0.04,
+        priceRisk: 4,
+        entry: 3630,
+        symbol: "XAUUSD",
+        contract: gold,
+        lotRoom: 0.02,
+        openUnits: 2,
+      })?.lots,
+    ).toBe(0.01);
   });
 
   it("does not open when the floored lot is below the minimum", () => {

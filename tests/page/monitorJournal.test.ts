@@ -169,10 +169,35 @@ describe("monitorRows", () => {
       { key: monitorTradeKey("measureWedge", won), functionId: "measureWedge", trade: won },
     ];
     const rows = monitorRows(journal);
-    expect(rows.open.map((row) => [row.status, row.stop])).toEqual([["持仓", 9.5]]);
-    expect(rows.done.map((row) => [row.status, row.direction, row.exit])).toEqual([
-      ["止盈", "空", "6"],
+    expect(rows.open.map((row) => [row.status, row.stop, row.lots, row.pnl])).toEqual([
+      ["持仓", 9.5, null, null],
     ]);
+    expect(rows.done.map((row) => [row.status, row.direction, row.exit, row.pnl])).toEqual([
+      ["止盈", "空", "6", 4],
+    ]);
+  });
+
+  it("shows standard lots, including an add, and the cash pnl", () => {
+    const journal = emptyMonitorJournal("XAUUSD", "M5");
+    const lost = trade({
+      basis: "high1",
+      outcome: "loss",
+      signalTime: inside,
+      risk: 2,
+      sizeMarks: [{ time: inside, kind: "add", size: 1, price: 11, remaining: 2, averageEntry: 10.5 }],
+    });
+    journal.trades = [
+      {
+        key: monitorTradeKey("measureSecondEntry", lost),
+        functionId: "measureSecondEntry",
+        positionSize: 0.02,
+        quotePerPoint: 100,
+        trade: lost,
+      },
+    ];
+    const row = monitorRows(journal).done[0];
+    expect(row?.lots).toBe(0.04);
+    expect(row?.pnl).toBe(monitorCashPnl(journal.trades[0]!));
   });
 });
 
@@ -278,6 +303,98 @@ describe("session risk", () => {
     expect(row?.quotePerPoint).toBe(100);
     expect(monitorCashPnl(row!)).toBe(-40);
     expect(sessionEquity(next)).toBe(960);
+  });
+
+  it("caps concurrent open lots at equity times the margin ratio over 1000", () => {
+    const session = createMonitorSession({
+      id: "session-1",
+      name: "gold",
+      startedAt: early,
+      symbol: "XAUUSD",
+      timeframe: "M5",
+      startingCapital: 1000,
+      maxRiskRatio: 0.02,
+      maxMarginRatio: 0.02,
+      contract: { contractSize: 100, minLot: 0.01 },
+      detectFrom: inside,
+      measureIds: ["measureSecondEntry"],
+      options: { judges: ["judgeDoji"] },
+    });
+    const open = {
+      outcome: "open" as const,
+      entry: 3630,
+      stop: 3610,
+      risk: 20,
+      activeStop: 3610,
+      remainingSize: 1,
+    };
+    const next = applyMonitorScans(session, {
+      currentFrom: inside,
+      current: {
+        measureIds: ["measureSecondEntry"],
+        options: { judges: ["judgeDoji"] },
+        reports: [
+          report("measureSecondEntry", [
+            trade({ ...open, basis: "high1", signalTime: inside }),
+            trade({ ...open, basis: "high2", signalTime: "2024-01-02T00:05:00Z" }),
+            trade({ ...open, basis: "high3", signalTime: "2024-01-02T00:10:00Z" }),
+          ]),
+        ],
+      },
+      frozen: [],
+    });
+    expect(next.trades.map((row) => row.positionSize)).toEqual([0.01, 0.01]);
+  });
+
+  it("lets a closed trade free the lot room", () => {
+    const session = createMonitorSession({
+      id: "session-1",
+      name: "gold",
+      startedAt: early,
+      symbol: "XAUUSD",
+      timeframe: "M5",
+      startingCapital: 1000,
+      maxRiskRatio: 0.04,
+      maxMarginRatio: 0.02,
+      contract: { contractSize: 100, minLot: 0.01 },
+      detectFrom: inside,
+      measureIds: ["measureSecondEntry"],
+      options: { judges: ["judgeDoji"] },
+    });
+    const next = applyMonitorScans(session, {
+      currentFrom: inside,
+      current: {
+        measureIds: ["measureSecondEntry"],
+        options: { judges: ["judgeDoji"] },
+        reports: [
+          report("measureSecondEntry", [
+            trade({
+              basis: "high1",
+              outcome: "win",
+              signalTime: inside,
+              entry: 3630,
+              stop: 3622,
+              risk: 8,
+              reward: 0,
+              rewardRisk: 0,
+              activeStop: 3622,
+            }),
+            trade({
+              basis: "high2",
+              outcome: "open",
+              signalTime: "2024-01-02T00:05:00Z",
+              entry: 3630,
+              stop: 3622,
+              risk: 8,
+              activeStop: 3622,
+              remainingSize: 1,
+            }),
+          ]),
+        ],
+      },
+      frozen: [],
+    });
+    expect(next.trades.map((row) => row.positionSize)).toEqual([0.02, 0.02]);
   });
 
   it("skips a fill that is smaller than the minimum lot", () => {

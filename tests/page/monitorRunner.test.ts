@@ -21,6 +21,7 @@ const request: MonitorSessionRequest = {
   options: { entryCount: 1, judges: ["judgeDoji"] },
   startingCapital: 10_000,
   maxRiskRatio: 0.01,
+  maxMarginRatio: 0.02,
 };
 
 function bar(time: number, close = 1): Bar {
@@ -291,7 +292,7 @@ describe("monitor session http", () => {
     req.url = "/api/monitor/session";
     const res = jsonResponse();
     const handled = handleMonitorHttp(req, res, { hub });
-    req.emit("data", JSON.stringify({ ...request, maxRiskPercent: 1 }));
+    req.emit("data", JSON.stringify({ ...request, maxRiskPercent: 1, maxMarginPercent: 2 }));
     req.emit("end");
     await handled;
     const started = res.json() as { id: string; name: string; running: boolean };
@@ -321,6 +322,7 @@ describe("monitor session http", () => {
       detectFrom: "1970-01-01T00:15:00Z",
       startingCapital: 10_000,
       maxRiskRatio: 0.01,
+      maxMarginRatio: 0.02,
       measureIds: ["measureSecondEntry"],
     });
 
@@ -373,7 +375,7 @@ describe("monitor session http", () => {
     req.url = "/api/monitor/session";
     const res = jsonResponse();
     const handled = handleMonitorHttp(req, res, { hub });
-    req.emit("data", JSON.stringify({ ...request, maxRiskPercent: 1 }));
+    req.emit("data", JSON.stringify({ ...request, maxRiskPercent: 1, maxMarginPercent: 2 }));
     req.emit("end");
     await handled;
     const started = res.json() as { id: string };
@@ -392,7 +394,7 @@ describe("monitor session http", () => {
     againReq.url = "/api/monitor/session";
     const againRes = jsonResponse();
     const again = handleMonitorHttp(againReq, againRes, { hub });
-    againReq.emit("data", JSON.stringify({ ...request, maxRiskPercent: 1 }));
+    againReq.emit("data", JSON.stringify({ ...request, maxRiskPercent: 1, maxMarginPercent: 2 }));
     againReq.emit("end");
     await again;
     expect(againRes.statusCode).toBe(200);

@@ -2,7 +2,7 @@ import type { ReviewRunOptions } from "./reviewModel.js";
 import type { ScoreJudgeId } from "../strategy/scoreCatalog.js";
 import type { TimeFrame } from "../types/bars.js";
 import { isTimeFrame } from "../types/bars.js";
-import { lotsForRisk, type SymbolContract } from "./symbolSpec.js";
+import { lotsForRisk, maxOpenLots, type SymbolContract } from "./symbolSpec.js";
 import { toEast8TimeString } from "../utils/time.js";
 import {
   scoreTradeStats,
@@ -85,6 +85,11 @@ export type MonitorSessionFile = {
   startingCapital: number;
   /** Fraction of equity risked on the initial stop. `0.01` is 1%. */
   maxRiskRatio: number;
+  /**
+   * Fraction of equity that concurrent open lots may use as margin.
+   * One standard lot counts as 1000. Absent on older sessions.
+   */
+  maxMarginRatio?: number;
   /** Lot spec frozen at start. Absent on older sessions, which keep unit sizing. */
   contract?: SymbolContract;
   detectFrom: string;
@@ -106,11 +111,15 @@ export type MonitorRow = {
   measure: string;
   basis: string;
   direction: string;
+  /** Standard lots, including adds. Null when the row has no lot size. */
+  lots: number | null;
   entry: number;
   stop: number;
   target: number;
   exit: string;
   status: string;
+  /** Cash PnL of a closed trade. Null while the trade is open or unfilled. */
+  pnl: number | null;
   judges: string;
   section: "open" | "done";
 };
@@ -473,11 +482,13 @@ function toRow(row: MonitorTradeRecord): MonitorRow {
     measure: row.functionId,
     basis: trade.basis,
     direction: trade.direction === "up" ? "多" : "空",
+    lots: standardLots(row),
     entry: trade.entry,
     stop: trade.activeStop,
     target: trade.activeTarget,
     exit: trade.exit ? String(trade.exit.price) : "",
     status: statusLabel(trade.outcome),
+    pnl: monitorCashPnl(row),
     judges: judgeLabel(row.judges),
     section: done ? "done" : "open",
   };
@@ -567,6 +578,7 @@ export function createMonitorSession(input: {
   timeframe: TimeFrame;
   startingCapital: number;
   maxRiskRatio: number;
+  maxMarginRatio?: number;
   contract?: SymbolContract;
   detectFrom: string;
   measureIds: readonly string[];
@@ -580,6 +592,7 @@ export function createMonitorSession(input: {
     timeframe: input.timeframe,
     startingCapital: input.startingCapital,
     maxRiskRatio: input.maxRiskRatio,
+    ...(input.maxMarginRatio !== undefined ? { maxMarginRatio: input.maxMarginRatio } : {}),
     ...(input.contract !== undefined ? { contract: { ...input.contract } } : {}),
     detectFrom: input.detectFrom,
     epochs: [
@@ -663,7 +676,7 @@ export function applyMonitorScans(
     if (previous.trade.outcome === "win" || previous.trade.outcome === "loss") continue;
     const next = scanTrade(previous, input.current, input.frozen);
     if (next === undefined) continue;
-    const updated = adoptScan(previous, next, session, equity);
+    const updated = adoptScan(previous, next, session, equity, trades);
     if (updated === undefined) continue;
     trades[index] = updated.row;
     events.push(...updated.events);
@@ -684,7 +697,7 @@ export function applyMonitorScans(
   }
   fresh.sort((left, right) => left.trade.signalTime.localeCompare(right.trade.signalTime));
   for (const item of fresh) {
-    const accepted = acceptTrade(item.functionId, item.trade, input.current.options, session, equity);
+    const accepted = acceptTrade(item.functionId, item.trade, input.current.options, session, equity, trades);
     if (accepted === undefined) {
       known.delete(monitorTradeKey(item.functionId, item.trade));
       continue;
@@ -745,6 +758,7 @@ export function parseMonitorSessionFile(value: unknown): MonitorSessionFile {
   if (typeof maxRiskRatio !== "number" || !Number.isFinite(maxRiskRatio) || maxRiskRatio <= 0 || maxRiskRatio > 1) {
     throw new MonitorJournalError(400, "maxRiskRatio must be greater than 0 and at most 1");
   }
+  const maxMarginRatio = readMarginRatio(row.maxMarginRatio);
   const contract = parseContract(row.contract);
   if (typeof row.detectFrom !== "string" || row.detectFrom === "") {
     throw new MonitorJournalError(400, "session detectFrom is required");
@@ -763,6 +777,7 @@ export function parseMonitorSessionFile(value: unknown): MonitorSessionFile {
     timeframe,
     startingCapital,
     maxRiskRatio,
+    ...(maxMarginRatio !== undefined ? { maxMarginRatio } : {}),
     ...(contract !== undefined ? { contract } : {}),
     detectFrom: row.detectFrom,
     epochs: row.epochs.map(parseEpoch),
@@ -778,9 +793,10 @@ function acceptTrade(
   options: ReviewRunOptions,
   session: MonitorSessionFile,
   equity: number,
+  openRows: readonly MonitorTradeRecord[],
 ): { row: MonitorTradeRecord; events: MonitorEvent[]; equityDelta: number } | undefined {
   const filled = trade.outcome !== "unfilled";
-  const sized = filled ? sizeFilled(session, trade, equity) : undefined;
+  const sized = filled ? sizeFilled(session, trade, equity, openRows) : undefined;
   if (filled && sized === null) return undefined;
   const row = recordFromScan(functionId, trade, options, sized ?? undefined);
   return finishRecord(undefined, row);
@@ -791,11 +807,12 @@ function adoptScan(
   trade: SetupTrade,
   session: MonitorSessionFile,
   equity: number,
+  openRows: readonly MonitorTradeRecord[],
 ): { row: MonitorTradeRecord; events: MonitorEvent[]; equityDelta: number } | undefined {
   const filled = trade.outcome !== "unfilled";
   let sized: { positionSize: number; quotePerPoint?: number } | undefined;
   if (filled && previous.positionSize === undefined) {
-    const next = sizeFilled(session, trade, equity);
+    const next = sizeFilled(session, trade, equity, openRows);
     if (next === null) return undefined;
     sized = next;
   } else if (previous.positionSize !== undefined) {
@@ -817,8 +834,11 @@ function sizeFilled(
   session: MonitorSessionFile,
   trade: SetupTrade,
   equity: number,
+  openRows: readonly MonitorTradeRecord[],
 ): { positionSize: number; quotePerPoint?: number } | null {
   if (session.contract) {
+    const room = lotRoom(session, equity, openRows);
+    if (room === null) return null;
     const sized = lotsForRisk({
       equity,
       maxRiskRatio: session.maxRiskRatio,
@@ -826,6 +846,8 @@ function sizeFilled(
       entry: trade.entry,
       symbol: session.symbol,
       contract: session.contract,
+      openUnits: sizingUnits(trade),
+      ...(room !== undefined ? { lotRoom: room } : {}),
     });
     if (sized === null) return null;
     return { positionSize: sized.lots, quotePerPoint: sized.quotePerPoint };
@@ -833,6 +855,56 @@ function sizeFilled(
   const sized = positionSizeForRisk(equity, session.maxRiskRatio, trade.risk);
   if (sized === null) return null;
   return { positionSize: sized };
+}
+
+/** Remaining standard lots, or null when none are left. Undefined when the session has no margin cap. */
+function lotRoom(
+  session: MonitorSessionFile,
+  equity: number,
+  openRows: readonly MonitorTradeRecord[],
+): number | null | undefined {
+  if (session.maxMarginRatio === undefined) return undefined;
+  const cap = maxOpenLots(equity, session.maxMarginRatio);
+  if (cap === null) return null;
+  const room = Math.round((cap - occupiedLots(openRows)) * 1e8) / 1e8;
+  return room > 0 ? room : null;
+}
+
+function occupiedLots(rows: readonly MonitorTradeRecord[]): number {
+  let lots = 0;
+  for (const row of rows) {
+    if (row.trade.outcome !== "open" || row.positionSize === undefined || row.quotePerPoint === undefined) continue;
+    if (!(row.trade.remainingSize > 0)) continue;
+    lots += row.positionSize * row.trade.remainingSize;
+  }
+  return Math.round(lots * 1e8) / 1e8;
+}
+
+/** Units whose price PnL is already inside the scan, so lot size stays inside the room. */
+function sizingUnits(trade: SetupTrade): number {
+  if (trade.outcome === "open") return trade.remainingSize > 0 ? trade.remainingSize : 1;
+  return tradedUnits(trade);
+}
+
+function tradedUnits(trade: SetupTrade): number {
+  let units = 1;
+  for (const mark of trade.sizeMarks) {
+    if (mark.kind === "add" && mark.size > 0) units += mark.size;
+  }
+  return units;
+}
+
+function standardLots(row: MonitorTradeRecord): number | null {
+  if (row.positionSize === undefined || row.quotePerPoint === undefined || !(row.positionSize > 0)) return null;
+  return row.positionSize * tradedUnits(row.trade);
+}
+
+function readMarginRatio(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 1) {
+    throw new MonitorJournalError(400, "maxMarginRatio must be greater than 0 and at most 1");
+  }
+  return value;
 }
 
 function finishRecord(

@@ -26,6 +26,7 @@ const request: MonitorSessionRequest = {
   options: {},
   startingCapital: 10_000,
   maxRiskRatio: 0.01,
+  maxMarginRatio: 0.02,
 };
 
 describe("MonitorSessionHub", () => {

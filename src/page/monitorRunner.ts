@@ -57,6 +57,7 @@ export type MonitorSessionRequest = {
   options: ReviewRunOptions;
   startingCapital: number;
   maxRiskRatio: number;
+  maxMarginRatio: number;
 };
 
 export type MonitorSessionView = {
@@ -65,6 +66,7 @@ export type MonitorSessionView = {
   startedAt: string;
   startingCapital: number;
   maxRiskRatio: number;
+  maxMarginRatio: number | null;
   detectFrom: string;
   equity: number;
 };
@@ -171,6 +173,7 @@ export class MonitorRunner {
       options: cloneReviewOptions(this.initialOptions),
       startingCapital: request.startingCapital,
       maxRiskRatio: request.maxRiskRatio,
+      maxMarginRatio: request.maxMarginRatio,
     };
     this.bars = [];
     this.touchPaths.clear();
@@ -190,6 +193,7 @@ export class MonitorRunner {
       timeframe: request.timeframe,
       startingCapital: request.startingCapital,
       maxRiskRatio: request.maxRiskRatio,
+      maxMarginRatio: request.maxMarginRatio,
       ...(spec ? { contract: { contractSize: spec.contractSize, minLot: spec.minLot } } : {}),
       detectFrom,
       measureIds: request.measureIds,
@@ -438,7 +442,8 @@ export function parseMonitorSession(body: unknown): MonitorSessionRequest {
     measureIds,
     options: parseReviewOptions(measureIds, record),
     startingCapital: parseCapital(record.startingCapital),
-    maxRiskRatio: parseRiskPercent(record.maxRiskPercent),
+    maxRiskRatio: parseRiskPercent(record.maxRiskPercent, "maxRiskPercent"),
+    maxMarginRatio: parseRiskPercent(record.maxMarginPercent, "maxMarginPercent"),
   };
 }
 
@@ -515,6 +520,7 @@ function sessionView(book: MonitorSessionFile): MonitorSessionView {
     startedAt: book.startedAt,
     startingCapital: book.startingCapital,
     maxRiskRatio: book.maxRiskRatio,
+    maxMarginRatio: book.maxMarginRatio ?? null,
     detectFrom: book.detectFrom,
     equity: sessionEquity(book),
   };
@@ -532,9 +538,9 @@ function parseCapital(value: unknown): number {
   return value;
 }
 
-function parseRiskPercent(value: unknown): number {
+function parseRiskPercent(value: unknown, field: string): number {
   if (typeof value !== "number" || !Number.isFinite(value) || !(value > 0) || value > 100) {
-    throw new MonitorSessionError(400, "maxRiskPercent must be greater than 0 and at most 100");
+    throw new MonitorSessionError(400, `${field} must be greater than 0 and at most 100`);
   }
   return value / 100;
 }

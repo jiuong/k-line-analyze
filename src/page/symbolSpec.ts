@@ -1,6 +1,12 @@
 /** Margin leverage for every symbol. Not a session setting. */
 export const ACCOUNT_LEVERAGE = 50;
 
+/**
+ * Account currency counted as the margin of one standard lot.
+ * Equity 1000 and a 2% cap is 0.02 lots.
+ */
+export const LOT_MARGIN = 1000;
+
 export type SymbolContract = {
   contractSize: number;
   minLot: number;
@@ -38,9 +44,16 @@ export function specFromCatalog(
   return { code: match.code, contractSize: match.contractSize, minLot: match.minLot };
 }
 
+/** Standard lots that may be open together. Null when equity or the ratio cannot size. */
+export function maxOpenLots(equity: number, maxMarginRatio: number): number | null {
+  if (!(equity > 0) || !(maxMarginRatio > 0)) return null;
+  return roundLots((equity * maxMarginRatio) / LOT_MARGIN);
+}
+
 /**
  * Standard lots so the initial stop loses at most `equity * maxRiskRatio`,
  * and required margin at {@link ACCOUNT_LEVERAGE} does not exceed equity.
+ * `lotRoom` further caps total lots (`lots * openUnits`).
  * Lots are floored to `minLot`. Null when that lot is below `minLot`.
  */
 export function lotsForRisk(input: {
@@ -50,21 +63,35 @@ export function lotsForRisk(input: {
   entry: number;
   symbol: string;
   contract: SymbolContract;
+  /** Most standard lots this fill may use, including units already on it. */
+  lotRoom?: number;
+  /** Units this fill already holds. Defaults to 1. */
+  openUnits?: number;
 }): { lots: number; quotePerPoint: number } | null {
   const { equity, maxRiskRatio, priceRisk, entry, contract } = input;
-  if (!(equity > 0) || !(maxRiskRatio > 0) || !(priceRisk > 0) || !(entry > 0)) return null;
+  const units = input.openUnits ?? 1;
+  if (!(equity > 0) || !(maxRiskRatio > 0) || !(priceRisk > 0) || !(entry > 0) || !(units > 0)) return null;
   if (!(contract.contractSize > 0) || !(contract.minLot > 0)) return null;
   const usdBase = isUsdBasePair(input.symbol);
   const quotePerPoint = usdBase ? contract.contractSize / entry : contract.contractSize;
   if (!(quotePerPoint > 0)) return null;
   const riskLots = (equity * maxRiskRatio) / (priceRisk * quotePerPoint);
-  const maxLots = usdBase
+  let maxLots = usdBase
     ? (equity * ACCOUNT_LEVERAGE) / contract.contractSize
     : (equity * ACCOUNT_LEVERAGE) / (contract.contractSize * entry);
+  if (input.lotRoom !== undefined) {
+    const room = roundLots(input.lotRoom);
+    if (!(room > 0)) return null;
+    maxLots = Math.min(maxLots, room);
+  }
   if (!(maxLots > 0)) return null;
-  const lots = floorToStep(Math.min(riskLots, maxLots), contract.minLot);
+  const lots = floorToStep(roundLots(Math.min(riskLots, maxLots / units)), contract.minLot);
   if (!(lots >= contract.minLot)) return null;
   return { lots, quotePerPoint };
+}
+
+function roundLots(value: number): number {
+  return Math.round(value * 1e8) / 1e8;
 }
 
 function floorToStep(value: number, step: number): number {
