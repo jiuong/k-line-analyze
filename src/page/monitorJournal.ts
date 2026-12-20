@@ -1,9 +1,9 @@
 import type { ReviewRunOptions } from "./reviewModel.js";
 import type { ScoreJudgeId } from "../strategy/scoreCatalog.js";
-import type { TimeFrame } from "../types/bars.js";
+import type { Bar, TimeFrame } from "../types/bars.js";
 import { isTimeFrame } from "../types/bars.js";
 import { lotsForRisk, maxOpenLots, type SymbolContract } from "./symbolSpec.js";
-import { toEast8TimeString } from "../utils/time.js";
+import { toEast8TimeString, toTimeString } from "../utils/time.js";
 import {
   scoreTradeStats,
   summarizeTrades,
@@ -14,6 +14,7 @@ import {
   type TradeExit,
   type TradeSizeMark,
 } from "../utils/setupMeasure.js";
+import { asPending, decideEntry, waitReached, withFillPrice, type ConfirmQuote } from "./confirmEntry.js";
 export const MONITOR_BAR_COUNT = 500;
 export const MONITOR_POLL_MS = 5_000;
 
@@ -42,6 +43,12 @@ export type MonitorTradeRecord = {
   positionSize?: number;
   /** Account currency per 1.0 price move, per 1 lot. Absent on older rows. */
   quotePerPoint?: number;
+  /** Closed cash PnL from MT5 deals. Live sessions prefer this over the scan. */
+  brokerPnl?: number;
+  /** Bar time when this signal was first confirmed. Absent on older rows. */
+  confirmedAt?: string;
+  /** `wait` until the planned entry is reached. `market` filled at the confirmation price. `missed` will not fill. */
+  entryGate?: "wait" | "market" | "missed";
 };
 
 export type MonitorEpoch = {
@@ -92,7 +99,16 @@ export type MonitorSessionFile = {
   maxMarginRatio?: number;
   /** Lot spec frozen at start. Absent on older sessions, which keep unit sizing. */
   contract?: SymbolContract;
+  /** True when this session sends orders to MT5. Absent on older sessions. */
+  live?: boolean;
+  /** Latest account equity while a live session is running. */
+  liveEquity?: number;
   detectFrom: string;
+  /**
+   * Signal keys already considered. Absent on a session started before this field;
+   * the next scan records the keys then visible and does not open them.
+   */
+  seenSignals?: string[];
   epochs: MonitorEpoch[];
   trades: MonitorTradeRecord[];
   events: MonitorEvent[];
@@ -138,6 +154,30 @@ export function monitorTradeKey(
   trade: { basis: string; signalTime: string; direction: string },
 ): string {
   return `${functionId}|${trade.basis}|${trade.signalTime}|${trade.direction}`;
+}
+
+/**
+ * The entry bar just closed without a fill, and the same H/L pullback is still
+ * armed on the next bar. Keep that one pending row instead of opening another.
+ */
+export function isContinuingArmedPullback(
+  row: {
+    functionId: string;
+    entryGate?: "wait" | "market" | "missed";
+    trade: { basis: string; signalTime: string; direction: string; outcome: string };
+  },
+  setup: { functionId: string; trade: { basis: string; signalTime: string; direction: string } },
+  lastClosed: string,
+): boolean {
+  if (row.trade.outcome !== "unfilled") return false;
+  if (row.entryGate === "missed" || row.entryGate === "market") return false;
+  return (
+    row.functionId === setup.functionId &&
+    row.trade.basis === setup.trade.basis &&
+    row.trade.direction === setup.trade.direction &&
+    row.trade.signalTime === lastClosed &&
+    setup.trade.signalTime > lastClosed
+  );
 }
 
 /**
@@ -202,13 +242,14 @@ export function deleteMonitorTrade(
   };
 }
 
-/** Chart reports. Open trades extend to `lastClosedTime` without mutating the file. */
+/** Chart reports. Unfilled pending orders stay off the chart. Open trades extend to `lastClosedTime` without mutating the file. */
 export function journalToReports(
   journal: MonitorJournalFile,
   lastClosedTime?: string,
 ): SetupReport[] {
   const grouped = new Map<string, SetupTrade[]>();
   for (const row of journal.trades) {
+    if (row.trade.outcome === "unfilled") continue;
     const list = grouped.get(row.functionId) ?? [];
     list.push(extendOpenTrade(row.trade, lastClosedTime));
     grouped.set(row.functionId, list);
@@ -441,6 +482,10 @@ function isOutcome(value: unknown): value is SetupOutcome {
   return typeof value === "string" && (OUTCOMES as readonly string[]).includes(value);
 }
 
+export function copySetupTrade(trade: SetupTrade): SetupTrade {
+  return copyTrade(trade);
+}
+
 function copyTrade(trade: SetupTrade): SetupTrade {
   const copy: SetupTrade = {
     basis: trade.basis,
@@ -513,6 +558,7 @@ export function assertMonitorName(symbol: string, timeframe: string): TimeFrame 
 
 /** Unit-scan cash PnL, scaled by the frozen position size when the session set one. */
 export function monitorCashPnl(row: MonitorTradeRecord): number | null {
+  if (row.brokerPnl !== undefined && Number.isFinite(row.brokerPnl)) return row.brokerPnl;
   const unit = tradeCashPnl(row.trade);
   if (unit === null) return null;
   if (row.positionSize === undefined) return unit;
@@ -535,6 +581,9 @@ export function positionSizeForRisk(
 
 /** Starting capital plus cash PnL of trades that have already closed. */
 export function sessionEquity(session: MonitorSessionFile): number {
+  if (session.live === true && session.liveEquity !== undefined && Number.isFinite(session.liveEquity)) {
+    return session.liveEquity;
+  }
   let equity = session.startingCapital;
   for (const row of session.trades) {
     const pnl = monitorCashPnl(row);
@@ -580,6 +629,7 @@ export function createMonitorSession(input: {
   maxRiskRatio: number;
   maxMarginRatio?: number;
   contract?: SymbolContract;
+  live?: boolean;
   detectFrom: string;
   measureIds: readonly string[];
   options: ReviewRunOptions;
@@ -594,6 +644,7 @@ export function createMonitorSession(input: {
     maxRiskRatio: input.maxRiskRatio,
     ...(input.maxMarginRatio !== undefined ? { maxMarginRatio: input.maxMarginRatio } : {}),
     ...(input.contract !== undefined ? { contract: { ...input.contract } } : {}),
+    ...(input.live ? { live: true } : {}),
     detectFrom: input.detectFrom,
     epochs: [
       {
@@ -603,6 +654,7 @@ export function createMonitorSession(input: {
       },
     ],
     trades: [],
+    seenSignals: [],
     events: [],
     deleted: [],
   };
@@ -664,6 +716,8 @@ export function applyMonitorScans(
     currentFrom: string;
     current: MonitorScanBatch;
     frozen: readonly MonitorScanBatch[];
+    /** When set, a new signal fills only from the price available at confirmation. */
+    confirm?: ConfirmQuote;
   },
 ): MonitorSessionFile {
   const deleted = new Set(session.deleted);
@@ -674,9 +728,19 @@ export function applyMonitorScans(
   for (let index = 0; index < trades.length; index += 1) {
     const previous = trades[index]!;
     if (previous.trade.outcome === "win" || previous.trade.outcome === "loss") continue;
+    if (input.confirm && previous.entryGate === "missed") continue;
+    if (input.confirm && previous.entryGate === "wait") {
+      const advanced = advanceWait(previous, input.confirm, session, equity, trades);
+      if (advanced === undefined) continue;
+      trades[index] = advanced.row;
+      events.push(...advanced.events);
+      equity += advanced.equityDelta;
+      continue;
+    }
     const next = scanTrade(previous, input.current, input.frozen);
     if (next === undefined) continue;
-    const updated = adoptScan(previous, next, session, equity, trades);
+    const held = input.confirm && previous.entryGate === "market" ? keepMarketFill(previous, next) : next;
+    const updated = adoptScan(previous, held, session, equity, trades);
     if (updated === undefined) continue;
     trades[index] = updated.row;
     events.push(...updated.events);
@@ -684,12 +748,16 @@ export function applyMonitorScans(
   }
 
   const known = new Set(trades.map((row) => row.key));
+  const seen = new Set(session.seenSignals ?? []);
+  const seeding = input.confirm !== undefined && session.seenSignals === undefined;
   const fresh: { functionId: string; trade: SetupTrade }[] = [];
+  const visible: string[] = [];
   for (const report of input.current.reports) {
     if (!input.current.measureIds.includes(report.functionId)) continue;
     for (const trade of report.trades) {
       const key = monitorTradeKey(report.functionId, trade);
-      if (deleted.has(key) || known.has(key)) continue;
+      visible.push(key);
+      if (seeding || deleted.has(key) || known.has(key) || seen.has(key)) continue;
       if (trade.signalTime < session.detectFrom || trade.signalTime < input.currentFrom) continue;
       known.add(key);
       fresh.push({ functionId: report.functionId, trade });
@@ -697,10 +765,19 @@ export function applyMonitorScans(
   }
   fresh.sort((left, right) => left.trade.signalTime.localeCompare(right.trade.signalTime));
   for (const item of fresh) {
-    const accepted = acceptTrade(item.functionId, item.trade, input.current.options, session, equity, trades);
+    const prepared = input.confirm ? prepareConfirmed(item.trade, input.confirm) : { trade: item.trade };
+    if (prepared === undefined) {
+      known.delete(monitorTradeKey(item.functionId, item.trade));
+      continue;
+    }
+    const accepted = acceptTrade(item.functionId, prepared.trade, input.current.options, session, equity, trades);
     if (accepted === undefined) {
       known.delete(monitorTradeKey(item.functionId, item.trade));
       continue;
+    }
+    if (prepared.entryGate !== undefined) {
+      accepted.row.confirmedAt = input.confirm?.at;
+      accepted.row.entryGate = prepared.entryGate;
     }
     trades.push(accepted.row);
     events.push(...accepted.events);
@@ -712,7 +789,85 @@ export function applyMonitorScans(
     trades,
     events,
     deleted: [...deleted],
+    ...(input.confirm ? { seenSignals: [...new Set([...(session.seenSignals ?? []), ...visible])] } : {}),
   };
+}
+
+/** Record armed setups that price has not reached yet. Already-through setups are skipped. */
+export function acceptArmedPaper(
+  session: MonitorSessionFile,
+  armed: readonly { functionId: string; trade: SetupTrade }[],
+  forming: Bar | undefined,
+  at: string,
+): MonitorSessionFile {
+  const known = new Set(session.trades.map((row) => row.key));
+  const deleted = new Set(session.deleted);
+  const trades = session.trades.map(copyRecord);
+  const events = session.events.map((event) => ({ ...event }));
+  const epoch = session.epochs[session.epochs.length - 1];
+  let equity = sessionEquity(session);
+  for (const setup of armed) {
+    const key = monitorTradeKey(setup.functionId, setup.trade);
+    if (deleted.has(key) || known.has(key)) continue;
+    const continued = trades.findIndex((row) => isContinuingArmedPullback(row, setup, at));
+    if (continued >= 0) {
+      const previous = trades[continued]!;
+      known.delete(previous.key);
+      trades[continued] = {
+        ...previous,
+        key,
+        confirmedAt: at,
+        entryGate: "wait",
+        trade: asPending(copyTrade(setup.trade)),
+      };
+      known.add(key);
+      continue;
+    }
+    if (forming && (setup.trade.direction === "up" ? forming.high >= setup.trade.entry : forming.low <= setup.trade.entry)) {
+      continue;
+    }
+    const accepted = acceptTrade(
+      setup.functionId,
+      asPending(copyTrade(setup.trade)),
+      epoch?.options ?? {},
+      session,
+      equity,
+      trades,
+    );
+    if (!accepted) continue;
+    accepted.row.confirmedAt = at;
+    accepted.row.entryGate = "wait";
+    trades.push(accepted.row);
+    events.push(...accepted.events);
+    known.add(key);
+  }
+  return { ...session, trades, events };
+}
+
+/** Fill a waiting paper trade at the planned entry as soon as the forming bar reaches it. */
+export function fillPaperTouches(
+  session: MonitorSessionFile,
+  forming: Bar | undefined,
+): MonitorSessionFile {
+  if (!forming) return session;
+  const trades = session.trades.map(copyRecord);
+  const events = session.events.map((event) => ({ ...event }));
+  let equity = sessionEquity(session);
+  for (let index = 0; index < trades.length; index += 1) {
+    const previous = trades[index]!;
+    if (previous.entryGate !== "wait" || previous.trade.outcome !== "unfilled") continue;
+    if (toTimeString(forming.time) !== previous.trade.signalTime) continue;
+    const hit = previous.trade.direction === "up" ? forming.high >= previous.trade.entry : forming.low <= previous.trade.entry;
+    const stopped = previous.trade.direction === "up" ? forming.low <= previous.trade.stop : forming.high >= previous.trade.stop;
+    if (!hit || stopped) continue;
+    const filled = withFillPrice(copyTrade(previous.trade), previous.trade.entry);
+    const updated = adoptScan(previous, filled, session, equity, trades);
+    if (!updated) continue;
+    trades[index] = { ...updated.row, entryGate: "market", confirmedAt: previous.confirmedAt };
+    events.push(...updated.events);
+    equity += updated.equityDelta;
+  }
+  return { ...session, trades, events };
 }
 
 export function deleteSessionTrade(
@@ -779,12 +934,59 @@ export function parseMonitorSessionFile(value: unknown): MonitorSessionFile {
     maxRiskRatio,
     ...(maxMarginRatio !== undefined ? { maxMarginRatio } : {}),
     ...(contract !== undefined ? { contract } : {}),
+    ...(row.live === true ? { live: true } : {}),
+    ...(typeof row.liveEquity === "number" && Number.isFinite(row.liveEquity) ? { liveEquity: row.liveEquity } : {}),
+    ...(Array.isArray(row.seenSignals)
+      ? { seenSignals: row.seenSignals.filter((key): key is string => typeof key === "string") }
+      : {}),
     detectFrom: row.detectFrom,
     epochs: row.epochs.map(parseEpoch),
     trades: row.trades.map(parseSessionTrade),
     events: row.events.map(parseEvent),
     deleted: parseDeleted(row.deleted),
   };
+}
+
+function prepareConfirmed(
+  trade: SetupTrade,
+  confirm: ConfirmQuote,
+): { trade: SetupTrade; entryGate: "wait" | "market" } | undefined {
+  const decision = decideEntry(trade, confirm);
+  if (decision.kind === "skip") return undefined;
+  if (decision.kind === "wait") return { trade: asPending(copyTrade(trade)), entryGate: "wait" };
+  return { trade: withFillPrice(copyTrade(trade), decision.price), entryGate: "market" };
+}
+
+function advanceWait(
+  previous: MonitorTradeRecord,
+  confirm: ConfirmQuote,
+  session: MonitorSessionFile,
+  equity: number,
+  openRows: readonly MonitorTradeRecord[],
+): { row: MonitorTradeRecord; events: MonitorEvent[]; equityDelta: number } | undefined {
+  const state = waitReached(previous.trade, confirm, previous.confirmedAt ?? confirm.at);
+  if (state === "wait") return undefined;
+  if (state === "miss") {
+    return {
+      row: { ...copyRecord(previous), entryGate: "missed", trade: asPending(previous.trade) },
+      events: [],
+      equityDelta: 0,
+    };
+  }
+  const filled = withFillPrice(copyTrade(previous.trade), previous.trade.entry);
+  const updated = adoptScan(previous, filled, session, equity, openRows);
+  if (updated === undefined) return undefined;
+  return { ...updated, row: { ...updated.row, entryGate: "market", confirmedAt: previous.confirmedAt } };
+}
+
+function keepMarketFill(previous: MonitorTradeRecord, next: SetupTrade): SetupTrade {
+  if (next.outcome === "unfilled") return copyTrade(previous.trade);
+  const kept = withFillPrice(copyTrade(next), previous.trade.entry);
+  kept.outcome = next.outcome;
+  kept.remainingSize = next.remainingSize;
+  kept.maxRewardRisk = next.maxRewardRisk;
+  if (next.exit !== undefined) kept.exit = { ...next.exit };
+  return kept;
 }
 
 function acceptTrade(
@@ -848,6 +1050,7 @@ function sizeFilled(
       contract: session.contract,
       openUnits: sizingUnits(trade),
       ...(room !== undefined ? { lotRoom: room } : {}),
+      ...(session.live && session.contract.lotStep !== undefined ? { lotStep: session.contract.lotStep } : {}),
     });
     if (sized === null) return null;
     return { positionSize: sized.lots, quotePerPoint: sized.quotePerPoint };
@@ -992,6 +1195,9 @@ function copyRecord(row: MonitorTradeRecord): MonitorTradeRecord {
     ...(row.options !== undefined ? { options: copyOptions(row.options) } : {}),
     ...(row.positionSize !== undefined ? { positionSize: row.positionSize } : {}),
     ...(row.quotePerPoint !== undefined ? { quotePerPoint: row.quotePerPoint } : {}),
+    ...(row.brokerPnl !== undefined ? { brokerPnl: row.brokerPnl } : {}),
+    ...(row.confirmedAt !== undefined ? { confirmedAt: row.confirmedAt } : {}),
+    ...(row.entryGate !== undefined ? { entryGate: row.entryGate } : {}),
   };
 }
 
@@ -1098,6 +1304,9 @@ function parseSessionTrade(value: unknown): MonitorTradeRecord {
     options?: unknown;
     positionSize?: unknown;
     quotePerPoint?: unknown;
+    brokerPnl?: unknown;
+    confirmedAt?: unknown;
+    entryGate?: unknown;
   };
   if (Array.isArray(row.judges)) {
     record.judges = row.judges.filter((id): id is ScoreJudgeId => typeof id === "string");
@@ -1105,6 +1314,11 @@ function parseSessionTrade(value: unknown): MonitorTradeRecord {
   if (row.options !== undefined) record.options = parseOptions(row.options);
   if (row.positionSize !== undefined) record.positionSize = finite(row.positionSize, "positionSize");
   if (row.quotePerPoint !== undefined) record.quotePerPoint = finite(row.quotePerPoint, "quotePerPoint");
+  if (row.brokerPnl !== undefined) record.brokerPnl = finite(row.brokerPnl, "brokerPnl");
+  if (typeof row.confirmedAt === "string" && row.confirmedAt !== "") record.confirmedAt = row.confirmedAt;
+  if (row.entryGate === "wait" || row.entryGate === "market" || row.entryGate === "missed") {
+    record.entryGate = row.entryGate;
+  }
   return record;
 }
 
@@ -1113,13 +1327,18 @@ function parseContract(value: unknown): SymbolContract | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new MonitorJournalError(400, "contract is invalid");
   }
-  const row = value as { contractSize?: unknown; minLot?: unknown };
+  const row = value as { contractSize?: unknown; minLot?: unknown; lotStep?: unknown };
   const contractSize = finite(row.contractSize, "contractSize");
   const minLot = finite(row.minLot, "minLot");
   if (!(contractSize > 0) || !(minLot > 0)) {
     throw new MonitorJournalError(400, "contract size and min lot must be greater than 0");
   }
-  return { contractSize, minLot };
+  if (row.lotStep === undefined) return { contractSize, minLot };
+  const lotStep = finite(row.lotStep, "lotStep");
+  if (!(lotStep > 0)) {
+    throw new MonitorJournalError(400, "lot step must be greater than 0");
+  }
+  return { contractSize, minLot, lotStep };
 }
 
 function parseEvent(value: unknown): MonitorEvent {

@@ -15,6 +15,12 @@ function barsApi(): Plugin {
         process.env.MT5_BASE_URL =
           env.MT5_BASE_URL?.trim() || DEFAULT_MT5_BASE_URL;
       }
+      if (!process.env.MT5_DEMO_LOGIN?.trim() && env.MT5_DEMO_LOGIN?.trim()) {
+        process.env.MT5_DEMO_LOGIN = env.MT5_DEMO_LOGIN.trim();
+      }
+      if (!process.env.MT5_DEMO_SERVER?.trim() && env.MT5_DEMO_SERVER?.trim()) {
+        process.env.MT5_DEMO_SERVER = env.MT5_DEMO_SERVER.trim();
+      }
 
       type BarsHttp = (
         req: IncomingMessage,

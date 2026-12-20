@@ -11,11 +11,14 @@
       <form id="monitor">
         <label>品种 <select id="symbol" name="symbol" required></select></label>
         <label>周期 <select id="timeframe" name="timeframe" required></select></label>
-        <label>起始资金 <input id="capital" name="capital" type="number" min="0" step="any" value="10000" required /></label>
+        <label>起始资金 <input id="capital" name="capital" type="number" min="0" step="any" readonly /></label>
         <label>单笔风险% <input id="risk-percent" name="risk-percent" type="number" min="0" max="100" step="0.01" value="2" required /></label>
         <label>持仓保证金% <input id="margin-percent" name="margin-percent" type="number" min="0" max="100" step="0.01" value="2" required /></label>
+        <label>真实下单 <input id="live" name="live" type="checkbox" /></label>
         <label>名称 <input id="session-name" name="session-name" maxlength="32" required /></label>
+        <p id="account" role="status"></p>
         <button type="submit" id="start">开始</button>
+        <button type="button" id="resume" hidden>继续</button>
         <button type="button" id="stop" hidden>停止</button>
         <a class="nav" href="/">Review</a>
         <a class="nav" href="/score.html">Score</a>

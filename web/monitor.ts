@@ -27,6 +27,7 @@ type MonitorSessionView = {
   maxMarginRatio: number | null;
   detectFrom: string;
   equity: number;
+  live: boolean;
 };
 
 type MonitorSnapshot = {
@@ -57,6 +58,7 @@ type SessionDetail = SessionListItem & {
   startingCapital: number;
   maxRiskRatio: number;
   maxMarginRatio: number | null;
+  live: boolean;
   measureIds: string[];
   options: ReviewRunOptions;
   journal: MonitorJournalFile;
@@ -68,11 +70,14 @@ const timeframeSelect = document.querySelector<HTMLSelectElement>("#timeframe");
 const capitalInput = document.querySelector<HTMLInputElement>("#capital");
 const riskInput = document.querySelector<HTMLInputElement>("#risk-percent");
 const marginInput = document.querySelector<HTMLInputElement>("#margin-percent");
+const liveInput = document.querySelector<HTMLInputElement>("#live");
+const accountEl = document.querySelector<HTMLParagraphElement>("#account");
 const nameInput = document.querySelector<HTMLInputElement>("#session-name");
 const sessionToggle = document.querySelector<HTMLButtonElement>("#session-toggle");
 const sessionPanel = document.querySelector<HTMLElement>("#session-panel");
 const sessionList = document.querySelector<HTMLElement>("#session-list");
 const startButton = document.querySelector<HTMLButtonElement>("#start");
+const resumeButton = document.querySelector<HTMLButtonElement>("#resume");
 const stopButton = document.querySelector<HTMLButtonElement>("#stop");
 const checksEl = document.querySelector<HTMLElement>("#monitor-checks");
 const judgesEl = document.querySelector<HTMLElement>("#judges");
@@ -87,11 +92,14 @@ if (
   !timeframeSelect ||
   !capitalInput ||
   !riskInput ||
+  !liveInput ||
+  !accountEl ||
   !nameInput ||
   !sessionToggle ||
   !sessionPanel ||
   !sessionList ||
   !startButton ||
+  !resumeButton ||
   !stopButton ||
   !checksEl ||
   !judgesEl ||
@@ -170,6 +178,10 @@ stopButton.addEventListener("click", () => {
   void stop();
 });
 
+resumeButton.addEventListener("click", () => {
+  void resume();
+});
+
 sessionToggle.addEventListener("click", () => {
   const open = sessionPanel!.hidden;
   setDrawer(open);
@@ -190,6 +202,10 @@ window.addEventListener("pageshow", () => {
   connect();
 });
 
+void loadAccount();
+setInterval(() => {
+  void loadAccount();
+}, 5_000);
 void loadCatalog().finally(() => {
   void loadSessions().finally(() => connect());
 });
@@ -265,13 +281,8 @@ function reviewOptions(measureIds: readonly string[]): ReviewRunOptions {
 }
 
 function sessionBody(): Record<string, unknown> | undefined {
-  const capital = Number(capitalInput!.value);
   const riskPercent = Number(riskInput!.value);
   const marginPercent = Number(marginInput!.value);
-  if (!Number.isFinite(capital) || !(capital > 0)) {
-    statusEl!.textContent = "起始资金必须大于 0";
-    return undefined;
-  }
   if (!Number.isFinite(riskPercent) || !(riskPercent > 0) || riskPercent > 100) {
     statusEl!.textContent = "单笔风险必须大于 0 且不超过 100";
     return undefined;
@@ -285,9 +296,9 @@ function sessionBody(): Record<string, unknown> | undefined {
   return {
     symbol: symbolSelect!.value.trim(),
     timeframe: timeframeSelect!.value.trim(),
-    startingCapital: capital,
     maxRiskPercent: riskPercent,
     maxMarginPercent: marginPercent,
+    live: liveInput!.checked,
     name: nameInput!.value,
     measureIds,
     ...(options.entryCount !== undefined ? { entryCount: options.entryCount } : {}),
@@ -312,6 +323,27 @@ function selectedJudges(): ScoreJudgeId[] {
         : [];
     },
   );
+}
+
+async function loadAccount(): Promise<void> {
+  try {
+    const response = await fetch("/api/monitor/account");
+    const body = (await response.json()) as {
+      login?: number;
+      server?: string;
+      balance?: number;
+      equity?: number;
+      error?: string;
+    };
+    if (!response.ok) {
+      accountEl!.textContent = body.error ?? "账户未能读取";
+      return;
+    }
+    if (typeof body.balance === "number") capitalInput!.value = String(body.balance);
+    accountEl!.textContent = `${body.login ?? ""} · ${body.server ?? ""} · 余额 ${body.balance ?? "—"} · 权益 ${body.equity ?? "—"}`;
+  } catch (err) {
+    accountEl!.textContent = err instanceof Error ? err.message : String(err);
+  }
 }
 
 async function loadCatalog(): Promise<void> {
@@ -398,6 +430,22 @@ async function start(): Promise<void> {
   }
 }
 
+async function resume(): Promise<void> {
+  if (!selectedId) return;
+  const response = await fetch("/api/monitor/session/resume", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: selectedId }),
+  });
+  const body = (await response.json()) as { error?: string };
+  if (!response.ok) {
+    statusEl!.textContent = body.error ?? response.statusText;
+    return;
+  }
+  await loadSessions();
+  void selectSession(selectedId, true);
+}
+
 async function stop(): Promise<void> {
   if (!selectedId) return;
   const response = await fetch(`/api/monitor/session?id=${encodeURIComponent(selectedId)}`, {
@@ -439,7 +487,9 @@ function applyStream(payload: { sessions: MonitorSnapshot[] }): void {
 }
 
 function syncStopButton(): void {
-  stopButton!.hidden = selectedRunning() === undefined;
+  const running = selectedRunning() !== undefined;
+  stopButton!.hidden = !running;
+  resumeButton!.hidden = running || sessionView?.live !== true || selectedId === null;
 }
 
 async function selectSession(id: string, adopt: boolean): Promise<void> {
@@ -490,6 +540,7 @@ async function showStopped(id: string): Promise<void> {
     maxMarginRatio: detail.maxMarginRatio,
     detectFrom: detail.detectFrom,
     equity: detail.summary.equity,
+    live: detail.live,
   };
   adoptConditions({
     name: detail.name,
@@ -498,6 +549,7 @@ async function showStopped(id: string): Promise<void> {
     startingCapital: detail.startingCapital,
     maxRiskRatio: detail.maxRiskRatio,
     maxMarginRatio: detail.maxMarginRatio,
+    live: detail.live,
     measureIds: detail.measureIds,
     options: detail.options,
   });
@@ -567,6 +619,7 @@ function adoptSession(snapshot: MonitorSnapshot): void {
     startingCapital: snapshot.session.startingCapital,
     maxRiskRatio: snapshot.session.maxRiskRatio,
     maxMarginRatio: snapshot.session.maxMarginRatio,
+    live: snapshot.session.live,
     measureIds: snapshot.measureIds,
     options: snapshot.options,
   });
@@ -579,6 +632,7 @@ function adoptConditions(input: {
   startingCapital: number;
   maxRiskRatio: number;
   maxMarginRatio: number | null;
+  live?: boolean;
   measureIds: readonly string[];
   options: ReviewRunOptions;
 }): void {
@@ -588,6 +642,7 @@ function adoptConditions(input: {
   capitalInput!.value = String(input.startingCapital);
   riskInput!.value = formatRiskPercent(input.maxRiskRatio);
   marginInput!.value = input.maxMarginRatio === null ? "" : formatRiskPercent(input.maxMarginRatio);
+  liveInput!.checked = input.live === true;
   for (const box of Array.from(checksEl!.querySelectorAll<HTMLInputElement>("input[data-measure]"))) {
     box.checked = input.measureIds.includes(box.dataset.measure ?? "");
   }

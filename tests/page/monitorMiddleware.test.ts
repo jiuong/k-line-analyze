@@ -4,8 +4,20 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import { handleMonitorHttp } from "../../src/page/monitorMiddleware.js";
 import { monitorJournalPath } from "../../src/page/monitorStore.js";
+
+const previousClose = vi.fn(async () => undefined);
+
+vi.mock("../../src/page/monitorSessions.js", () => ({
+  createLiveMonitorHub: () => ({
+    close: async () => undefined,
+    list: () => [],
+    snapshot: () => ({ sessions: [] }),
+    subscribe: () => () => undefined,
+  }),
+}));
 
 const roots: string[] = [];
 
@@ -74,6 +86,39 @@ const journal = {
 };
 
 describe("handleMonitorHttp", () => {
+  it("returns the MT5 account", async () => {
+    process.env.MT5_BASE_URL = "http://127.0.0.1:8000/api/v1";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              login: 1610136011,
+              name: "demo",
+              server: "STARTRADERFinancial-Demo",
+              balance: 10000,
+              equity: 10050,
+              leverage: 100,
+              currency: "USD",
+              trade_mode: 0,
+              trade_mode_name: "demo",
+              trade_allowed: true,
+            },
+            meta: {},
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+    const res = mockRes();
+    await handleMonitorHttp(request("/api/monitor/account", "GET"), res as unknown as ServerResponse);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ login: 1610136011, server: "STARTRADERFinancial-Demo", balance: 10000 });
+    vi.unstubAllGlobals();
+    delete process.env.MT5_BASE_URL;
+  });
+
   it("ignores other paths", async () => {
     const res = mockRes();
     const handled = await handleMonitorHttp(
@@ -133,6 +178,21 @@ describe("handleMonitorHttp", () => {
     );
     expect(res.statusCode).toBe(500);
     expect(await readFile(file, "utf8")).toBe("{");
+  });
+
+  it("closes the monitor hub left by the previous module load", async () => {
+    (globalThis as { __klineAnalyzeMonitorHub?: { close: () => Promise<void> } }).__klineAnalyzeMonitorHub = {
+      close: previousClose,
+    };
+    const res = mockRes();
+    await handleMonitorHttp(
+      request("/api/monitor/sessions", "GET"),
+      res as unknown as ServerResponse,
+      await tempRoot(),
+    );
+    expect(previousClose).toHaveBeenCalledOnce();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ sessions: [] });
   });
 
   it("rejects a body that is not JSON", async () => {

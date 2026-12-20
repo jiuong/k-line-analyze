@@ -61,6 +61,18 @@ describe("monitor db", () => {
     );
   });
 
+  it("does not let a later running write revive a stopped session", async () => {
+    const db = await tempDb();
+    db.saveSession(emptySession("session-1", "gold"), { status: "running", lastBarTime: "2024-01-02T00:10:00Z" });
+    db.retireRunning("2024-01-03T00:00:00Z");
+    db.saveSession(emptySession("session-1", "gold"), { status: "running" });
+    db.touchLastBar("session-1", "2024-01-02T00:15:00Z");
+    expect(db.detail("session-1")).toMatchObject({
+      status: "stopped",
+      lastBarTime: "2024-01-02T00:10:00Z",
+    });
+  });
+
   it("removes a session, its trades, and frees the name", async () => {
     const db = await tempDb();
     const booked = withWin(emptySession("session-1", "gold"));

@@ -24,7 +24,7 @@ const request: MonitorSessionRequest = {
   maxMarginRatio: 0.02,
 };
 
-function bar(time: number, close = 1): Bar {
+function bar(time: number, close = 9.5): Bar {
   return { time, open: close, high: close, low: close, close };
 }
 
@@ -255,6 +255,18 @@ async function hubFor(batches: MonitorBarBatch[]) {
   const hub = new MonitorSessionHub({
     db,
     now: () => NOW,
+    fetchAccount: async () => ({
+      login: 1610136011,
+      name: "demo",
+      server: "STARTRADERFinancial-Demo",
+      balance: 10_000,
+      equity: 10_000,
+      leverage: 100,
+      currency: "USD",
+      tradeMode: 0,
+      tradeModeName: "demo",
+      tradeAllowed: true,
+    }),
     createRunner: () =>
       new MonitorRunner({
         intervalMs: 60_000,

@@ -18,6 +18,9 @@ import {
 } from "./monitorRunner.js";
 import type { ReviewRunOptions } from "./reviewModel.js";
 import { toTimeString } from "../utils/time.js";
+import { fetchAccount, fetchSymbolTrade, type Mt5Account } from "../data/fetchAccount.js";
+import { cancelLivePending, refreshLiveJournal, defaultLiveBroker, type LiveBroker } from "./liveMonitor.js";
+import { assertDemoAccount } from "./mt5Demo.js";
 
 export type MonitorStreamPayload = {
   sessions: MonitorSnapshot[];
@@ -26,6 +29,8 @@ export type MonitorStreamPayload = {
 export type MonitorSessionHubDeps = {
   db: MonitorDb;
   createRunner: () => MonitorRunner;
+  fetchAccount?: () => Promise<Mt5Account>;
+  liveBroker?: LiveBroker;
   now?: () => number;
 };
 
@@ -53,10 +58,13 @@ export class MonitorSessionHub {
   }
 
   list(): MonitorSessionListItem[] {
+    for (const row of this.deps.db.list()) this.settleIdle(row.id);
     return this.deps.db.list();
   }
 
-  detail(id: string): MonitorSessionDetail | null {
+  async detail(id: string): Promise<MonitorSessionDetail | null> {
+    this.settleIdle(id);
+    await this.refreshLiveDetail(id);
     return this.deps.db.detail(id);
   }
 
@@ -64,9 +72,30 @@ export class MonitorSessionHub {
     if (this.deps.db.hasName(request.name)) {
       throw new MonitorSessionError(409, "session name is already used");
     }
+    let account: Mt5Account;
+    try {
+      account = await (this.deps.fetchAccount ?? fetchAccount)();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new MonitorSessionError(503, message);
+    }
+    if (!(account.balance > 0)) {
+      throw new MonitorSessionError(400, "MT5 balance must be greater than 0");
+    }
+    if (request.live) {
+      try {
+        assertDemoAccount(account);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new MonitorSessionError(400, message);
+      }
+      if (this.hasLiveSession()) {
+        throw new MonitorSessionError(409, "a live session is already running");
+      }
+    }
     const runner = this.deps.createRunner();
     try {
-      await runner.start(request);
+      await runner.start({ ...request, startingCapital: account.balance });
     } catch (err) {
       runner.stop();
       throw err;
@@ -104,10 +133,51 @@ export class MonitorSessionHub {
       if (!this.deps.db.readSession(id)) {
         throw new MonitorJournalError(404, "session was not found");
       }
+      this.settleIdle(id);
+      this.publish();
       return;
     }
     await this.park(id, runner);
     this.publish();
+  }
+
+  async resume(id: string): Promise<{ id: string; name: string; running: true }> {
+    if (this.runners.has(id)) throw new MonitorSessionError(409, "monitor is already running");
+    const stored = this.deps.db.readSession(id);
+    if (!stored) throw new MonitorJournalError(404, "session was not found");
+    if (stored.session.live !== true) throw new MonitorSessionError(409, "only a live session can be resumed");
+    if (this.hasLiveSession()) throw new MonitorSessionError(409, "a live session is already running");
+    let account: Mt5Account;
+    try {
+      account = await (this.deps.fetchAccount ?? fetchAccount)();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new MonitorSessionError(503, message);
+    }
+    try {
+      assertDemoAccount(account);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new MonitorSessionError(400, message);
+    }
+    this.deps.db.markRunning(id);
+    const runner = this.deps.createRunner();
+    try {
+      await runner.resume(stored.session);
+    } catch (err) {
+      runner.stop();
+      this.deps.db.markStopped(id, this.now(), stored.lastBarTime);
+      throw err;
+    }
+    this.runners.set(id, runner);
+    runner.subscribe(() => {
+      if (!this.runners.has(id)) return;
+      this.noteBars(runner);
+      this.publish();
+    });
+    this.noteBars(runner);
+    this.publish();
+    return { id, name: stored.session.name, running: true };
   }
 
   async stopAll(): Promise<void> {
@@ -138,9 +208,46 @@ export class MonitorSessionHub {
     this.deps.db.deleteTrade(id, key);
   }
 
+  private async refreshLiveDetail(id: string): Promise<void> {
+    const stored = this.deps.db.readSession(id);
+    if (!stored?.session.live) return;
+    const broker = this.deps.liveBroker ?? defaultLiveBroker;
+    const unix = this.deps.now ? this.deps.now() : Math.floor(Date.now() / 1000);
+    try {
+      const next = await refreshLiveJournal(stored.session, broker, unix, new Map(), { adoptLeftover: false });
+      this.deps.db.saveSession(next, {
+        status: stored.status,
+        stoppedAt: stored.stoppedAt,
+        lastBarTime: stored.lastBarTime,
+      });
+    } catch {
+      // Keep the stored journal when MT5 cannot be read.
+    }
+  }
+
+  /** A database row left running without a runner is not polling. Mark it stopped. */
+  private settleIdle(id: string): void {
+    if (this.runners.has(id)) return;
+    const stored = this.deps.db.readSession(id);
+    if (!stored || stored.status !== "running") return;
+    this.deps.db.markStopped(id, this.now(), stored.lastBarTime);
+  }
+
+  private hasLiveSession(): boolean {
+    for (const runner of this.runners.values()) {
+      if (runner.snapshot().session?.live) return true;
+    }
+    return false;
+  }
+
   private async park(id: string, runner: MonitorRunner): Promise<void> {
     const snap = runner.snapshot();
     const last = snap.bars[snap.bars.length - 1];
+    try {
+      await runner.releaseLive();
+    } catch {
+      // Keep stopping even if pending orders cannot be cancelled.
+    }
     runner.stop();
     await runner.settled();
     this.runners.delete(id);
@@ -174,12 +281,15 @@ export function createLiveMonitorHub(storeRoot?: string): MonitorSessionHub {
   let catalog: TradingCatalog | undefined;
   const hub = new MonitorSessionHub({
     db,
+    liveBroker: defaultLiveBroker,
     createRunner: () =>
       new MonitorRunner({
         loadSymbolSpec: async (symbol) => {
           catalog ??= await loadTradingCatalog();
           return specFromCatalog(catalog.symbols, symbol);
         },
+        fetchSymbolTrade,
+        liveBroker: defaultLiveBroker,
         fetchBars: async (query) => {
           const result = await loadBarsForQuery({
             symbol: query.symbol,
@@ -204,8 +314,12 @@ export function createLiveMonitorHub(storeRoot?: string): MonitorSessionHub {
         },
       }),
   });
-  process.once("beforeExit", () => {
+  void cancelLivePending().catch(() => undefined);
+  const shutdown = () => {
     void hub.stopAll();
-  });
+  };
+  process.once("beforeExit", shutdown);
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
   return hub;
 }

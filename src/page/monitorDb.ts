@@ -37,6 +37,7 @@ export type MonitorSessionDetail = MonitorSessionListItem & {
   startingCapital: number;
   maxRiskRatio: number;
   maxMarginRatio: number | null;
+  live: boolean;
   measureIds: string[];
   options: ReviewRunOptions;
   journal: MonitorJournalFile;
@@ -55,6 +56,9 @@ type SessionRow = {
   max_risk_ratio: number;
   max_margin_ratio: number | null;
   contract: string | null;
+  live: number | null;
+  live_equity: number | null;
+  seen_signals: string | null;
   status: string;
   epochs: string;
   deleted: string;
@@ -73,6 +77,9 @@ type TradeRow = {
   options: string;
   position_size: number | null;
   quote_per_point: number | null;
+  broker_pnl: number | null;
+  confirmed_at: string | null;
+  entry_gate: string | null;
   trade: string;
 };
 
@@ -127,7 +134,13 @@ export class MonitorDb {
     this.db.exec(SCHEMA);
     ensureColumn(this.db, "sessions", "contract", "TEXT");
     ensureColumn(this.db, "sessions", "max_margin_ratio", "REAL");
+    ensureColumn(this.db, "sessions", "live", "INTEGER");
+    ensureColumn(this.db, "sessions", "live_equity", "REAL");
+    ensureColumn(this.db, "sessions", "seen_signals", "TEXT");
     ensureColumn(this.db, "trades", "quote_per_point", "REAL");
+    ensureColumn(this.db, "trades", "broker_pnl", "REAL");
+    ensureColumn(this.db, "trades", "confirmed_at", "TEXT");
+    ensureColumn(this.db, "trades", "entry_gate", "TEXT");
   }
 
   close(): void {
@@ -148,11 +161,18 @@ export class MonitorDb {
     ).run(stoppedAt);
   }
 
+  markRunning(id: string): void {
+    assertSessionId(id);
+    this.db.prepare("UPDATE sessions SET status = 'running', stopped_at = NULL WHERE id = ?").run(id);
+  }
+
   saveSession(
     session: MonitorSessionFile,
     meta: { status: SessionStatus; stoppedAt?: string | null; lastBarTime?: string | null },
   ): void {
     const checked = parseMonitorSessionFile(session);
+    const existing = this.sessionRow(checked.id);
+    if (existing && statusOf(existing.status) === "stopped" && meta.status === "running") return;
     const journal = sessionToJournal(checked);
     const summary = monitorSummary(journal);
     const equity = sessionEquity(checked);
@@ -161,8 +181,8 @@ export class MonitorDb {
       this.db.prepare(
         `INSERT INTO sessions (
           id, name, symbol, timeframe, started_at, detect_from, stopped_at, last_bar_time,
-          starting_capital, max_risk_ratio, max_margin_ratio, contract, status, epochs, deleted, events
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          starting_capital, max_risk_ratio, max_margin_ratio, contract, live, live_equity, seen_signals, status, epochs, deleted, events
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           symbol = excluded.symbol,
@@ -175,6 +195,9 @@ export class MonitorDb {
           max_risk_ratio = excluded.max_risk_ratio,
           max_margin_ratio = excluded.max_margin_ratio,
           contract = excluded.contract,
+          live = excluded.live,
+          live_equity = excluded.live_equity,
+          seen_signals = excluded.seen_signals,
           status = excluded.status,
           epochs = excluded.epochs,
           deleted = excluded.deleted,
@@ -192,6 +215,9 @@ export class MonitorDb {
         checked.maxRiskRatio,
         checked.maxMarginRatio ?? null,
         checked.contract ? JSON.stringify(checked.contract) : null,
+        checked.live ? 1 : 0,
+        checked.liveEquity ?? null,
+        checked.seenSignals ? JSON.stringify(checked.seenSignals) : null,
         meta.status,
         JSON.stringify(checked.epochs),
         JSON.stringify(checked.deleted),
@@ -200,8 +226,8 @@ export class MonitorDb {
       this.db.prepare("DELETE FROM trades WHERE session_id = ?").run(checked.id);
       const insert = this.db.prepare(
         `INSERT INTO trades (
-          session_id, key, function_id, judges, options, position_size, quote_per_point, trade
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          session_id, key, function_id, judges, options, position_size, quote_per_point, broker_pnl, confirmed_at, entry_gate, trade
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const row of checked.trades) {
         insert.run(
@@ -212,6 +238,9 @@ export class MonitorDb {
           JSON.stringify(row.options ?? {}),
           row.positionSize ?? null,
           row.quotePerPoint ?? null,
+          row.brokerPnl ?? null,
+          row.confirmedAt ?? null,
+          row.entryGate ?? null,
           JSON.stringify(row.trade),
         );
       }
@@ -236,7 +265,7 @@ export class MonitorDb {
   }
 
   touchLastBar(id: string, lastBarTime: string): void {
-    this.db.prepare("UPDATE sessions SET last_bar_time = ? WHERE id = ?").run(lastBarTime, id);
+    this.db.prepare("UPDATE sessions SET last_bar_time = ? WHERE id = ? AND status = 'running'").run(lastBarTime, id);
   }
 
   markStopped(id: string, stoppedAt: string, lastBarTime: string | null): void {
@@ -263,7 +292,7 @@ export class MonitorDb {
     const row = this.sessionRow(id);
     if (!row) return null;
     const trades = this.db.prepare(
-      `SELECT key, function_id, judges, options, position_size, quote_per_point, trade
+      `SELECT key, function_id, judges, options, position_size, quote_per_point, broker_pnl, confirmed_at, entry_gate, trade
        FROM trades WHERE session_id = ? ORDER BY key`,
     ).all(id) as unknown as TradeRow[];
     const session = sessionFromParts(row, trades);
@@ -274,6 +303,7 @@ export class MonitorDb {
       startingCapital: session.startingCapital,
       maxRiskRatio: session.maxRiskRatio,
       maxMarginRatio: session.maxMarginRatio ?? null,
+      live: session.live === true,
       measureIds: [...(initial?.measureIds ?? [])],
       options: initial?.options ?? {},
       journal: sessionToJournal(session),
@@ -285,7 +315,7 @@ export class MonitorDb {
     const row = this.sessionRow(id);
     if (!row) return null;
     const trades = this.db.prepare(
-      `SELECT key, function_id, judges, options, position_size, quote_per_point, trade
+      `SELECT key, function_id, judges, options, position_size, quote_per_point, broker_pnl, confirmed_at, entry_gate, trade
        FROM trades WHERE session_id = ? ORDER BY key`,
     ).all(id) as unknown as TradeRow[];
     return {
@@ -388,6 +418,9 @@ function sessionFromParts(row: SessionRow, trades: readonly TradeRow[]): Monitor
     maxRiskRatio: row.max_risk_ratio,
     ...(row.max_margin_ratio === null ? {} : { maxMarginRatio: row.max_margin_ratio }),
     ...(row.contract ? { contract: JSON.parse(row.contract) as unknown } : {}),
+    ...(row.live === 1 ? { live: true } : {}),
+    ...(row.live_equity === null || row.live_equity === undefined ? {} : { liveEquity: row.live_equity }),
+    ...(row.seen_signals ? { seenSignals: JSON.parse(row.seen_signals) as unknown } : {}),
     detectFrom: row.detect_from,
     epochs: JSON.parse(row.epochs) as unknown,
     events: JSON.parse(row.events) as unknown,
@@ -399,6 +432,11 @@ function sessionFromParts(row: SessionRow, trades: readonly TradeRow[]): Monitor
       options: JSON.parse(item.options) as unknown,
       ...(item.position_size === null ? {} : { positionSize: item.position_size }),
       ...(item.quote_per_point === null ? {} : { quotePerPoint: item.quote_per_point }),
+      ...(item.broker_pnl === null || item.broker_pnl === undefined ? {} : { brokerPnl: item.broker_pnl }),
+      ...(item.confirmed_at ? { confirmedAt: item.confirmed_at } : {}),
+      ...(item.entry_gate === "wait" || item.entry_gate === "market" || item.entry_gate === "missed"
+        ? { entryGate: item.entry_gate }
+        : {}),
       trade: JSON.parse(item.trade) as unknown,
     })),
   });

@@ -41,6 +41,9 @@ Path: encode `+` in symbols (e.g. `XAUUSD%2B`). Alias resolution is server-side;
 | `fetchBarsWithMeta(params, options?)` | Returns `{ data, meta }` |
 | `Mt5ApiError` | Typed API error (`code`, `status`, `message`) |
 | `barsFixtureFileName(params)` | Default on-disk fixture basename |
+| `mt5Json` ([`src/data/mt5Json.ts`](../../src/data/mt5Json.ts)) | Shared JSON request; parses `{ error }` and FastAPI `{ detail.error }` |
+| `fetchAccount` / `fetchSymbolTrade` / `fetchTick` ([`src/data/fetchAccount.ts`](../../src/data/fetchAccount.ts)) | `GET /account`, `GET /symbols/{symbol}`, `GET /symbols/{symbol}/tick` |
+| `fetchTrade` ([`src/data/fetchTrade.ts`](../../src/data/fetchTrade.ts)) | Orders, positions, deals, flatten by magic. `listDeals` treats `from` / `to` as UTC; if deal times are still broker wall clock, it widens `to` by the tick offset and subtracts that offset from `time` |
 
 Params: `FetchBarsParams` — `{ symbol, timeframe, from?, to?, count? }` ([`src/types/bars.ts`](../../src/types/bars.ts)).
 
@@ -145,6 +148,9 @@ MT5 ignores `to` unless `from` is also present, and then returns the default las
 | Path | Status |
 |------|--------|
 | `src/data/fetchBars.ts` | done |
+| `src/data/mt5Json.ts` | done |
+| `src/data/fetchAccount.ts` | done |
+| `src/data/fetchTrade.ts` | done |
 | `src/data/loadBarsFixture.ts` | done |
 | `src/data/barGuards.ts` | done |
 | `src/data/barsStore.ts` | done (`persist-store-schema`) — `barsStorePath`, `writeBarsFixture` |

@@ -339,7 +339,7 @@ Order: batch 0 resolution, then batches 1–3. Tasks inside a batch do not depen
 
 ## Parent: Live monitor
 
-No Linear parent for the original page. Later server work is [JIU-333](https://linear.app/jiuong/issue/JIU-333), [JIU-334](https://linear.app/jiuong/issue/JIU-334), and [JIU-335](https://linear.app/jiuong/issue/JIU-335). The dev server pulls and analyzes. The page paints pushed snapshots. Settlement stays on `scanTrade`. No orders.
+No Linear parent for the original page. Later server work is [JIU-333](https://linear.app/jiuong/issue/JIU-333), [JIU-334](https://linear.app/jiuong/issue/JIU-334), and [JIU-335](https://linear.app/jiuong/issue/JIU-335). MT5 demo live orders are [JIU-348](https://linear.app/jiuong/issue/JIU-348). The dev server pulls and analyzes. The page paints pushed snapshots. Paper settlement stays on `scanTrade`. A live session sends orders to the logged-in MT5 demo account.
 
 | ID | Task | Status | Notes |
 |----|------|--------|-------|
@@ -368,6 +368,27 @@ No Linear parent for the original page. Later server work is [JIU-333](https://l
 | monitor-session-initial | Keep each session's start conditions | done | [JIU-345](https://linear.app/jiuong/issue/JIU-345). The form no longer writes the selected session. Selecting a session fills its start conditions. The next scan restores a patched running session |
 | monitor-margin-cap | Cap concurrent lots at equity times the margin ratio | done | [JIU-346](https://linear.app/jiuong/issue/JIU-346). `maxMarginPercent` defaults to 2, as does single-trade risk. Open standard lots stay within `equity * ratio / 1000`. Older sessions without the ratio keep the 50:1 cap only |
 | monitor-trade-lots-pnl | Show lots and closed cash PnL on the trade table | done | [JIU-347](https://linear.app/jiuong/issue/JIU-347). Lots include adds. Open rows leave PnL blank |
+| spec-mt5-live-monitor | Spec for MT5 capital, one live session, pending orders, judge sync, flatten | done | [JIU-350](https://linear.app/jiuong/issue/JIU-350). `docs/spec/live-monitor.md`. Paper path stays |
+| mt5-trade-api | MT5 service trade APIs | done | [JIU-351](https://linear.app/jiuong/issue/JIU-351). Place, modify, cancel, close, orders, deals. Code in `D:/code/services/mt5` |
+| fetch-mt5-account | Account and trade HTTP client | done | [JIU-357](https://linear.app/jiuong/issue/JIU-357). `GET /api/monitor/account` |
+| monitor-capital-from-account | Session start capital from MT5 balance | done | [JIU-349](https://linear.app/jiuong/issue/JIU-349). Page no longer types capital |
+| monitor-live-gate | One live demo session | done | [JIU-352](https://linear.app/jiuong/issue/JIU-352). `live` on start. Equity follows account |
+| monitor-live-pending | Place stop orders after the signal bar closes | done | [JIU-354](https://linear.app/jiuong/issue/JIU-354). Cancel if the entry bar expires unfilled |
+| monitor-live-sync | Reconcile live journal from MT5 fills | done | [JIU-355](https://linear.app/jiuong/issue/JIU-355). Live scans do not paper-fill |
+| monitor-live-judges | Sync judge changes to MT5 | done | [JIU-353](https://linear.app/jiuong/issue/JIU-353). SL/TP, add, exit |
+| monitor-live-flatten | Flatten live positions on stop | done | [JIU-358](https://linear.app/jiuong/issue/JIU-358). Also leftover magic on startup |
+| ui-mt5-account | Monitor page account and live toggle | done | [JIU-356](https://linear.app/jiuong/issue/JIU-356). Risk and margin stay on the page |
+| monitor-confirm-realtime-entry | Enter at the confirmation price, not a backfilled planned entry | done | [JIU-359](https://linear.app/jiuong/issue/JIU-359). Paper and live. Late confirmation markets in if stop and target are untouched |
+| monitor-touch-entry | Fill at the planned entry as soon as price reaches it | done | [JIU-360](https://linear.app/jiuong/issue/JIU-360). Do not wait for later confirmation. Skip if price already passed |
+| monitor-reload-stop | Stop leftover monitor polling after a dev-server reload | done | [JIU-361](https://linear.app/jiuong/issue/JIU-361). Previous hub is closed first. A stopped session cannot be written back to running |
+| monitor-idle-running | Treat a running database row with no runner as stopped | done | [JIU-362](https://linear.app/jiuong/issue/JIU-362). List, detail, and stop follow the current process |
+| monitor-hl-one-pullback | Keep one pending H/L order per pullback | done | [JIU-363](https://linear.app/jiuong/issue/JIU-363). Same pullback updates the signal bar and entry. Paper and live |
+| switch-startrader-demo | Point live orders at the STARTRADER demo login | done | [JIU-364](https://linear.app/jiuong/issue/JIU-364). Gate uses login `1610136011` and server `STARTRADERFinancial-Demo`. Password stays in the terminal |
+| chart-hide-unfilled | Hide unfilled pending orders on the monitor chart | done | [JIU-365](https://linear.app/jiuong/issue/JIU-365). Chart draws `open` / `win` / `loss` only. The table still lists pending orders |
+| mt5-trade-clock | Read MT5 deal times as UTC | done | [JIU-366](https://linear.app/jiuong/issue/JIU-366). `listDeals` widens `to` by the tick offset and subtracts that offset from deal `time`. Chart and table stay Beijing time |
+| monitor-live-deal-refresh | Refresh live closes from MT5 deals | done | [JIU-367](https://linear.app/jiuong/issue/JIU-367). Missing exit deals leave the row open. Closed live rows without `exit` are rewritten when deals arrive |
+| monitor-live-keep-positions | Leave live positions open when a session stops | done | [JIU-368](https://linear.app/jiuong/issue/JIU-368). Stop, delete, exit, and startup cancel pending magic orders and keep position SL/TP |
+| monitor-live-resume | Resume a stopped live session and adopt leftover positions | done | [JIU-369](https://linear.app/jiuong/issue/JIU-369). Continue refreshes MT5 state. A new live session adopts leftover magic positions |
 
 Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
 

@@ -14,17 +14,39 @@ import {
 } from "./monitorRunner.js";
 import { createLiveMonitorHub, type MonitorSessionHub } from "./monitorSessions.js";
 import { readMonitorJournal, writeMonitorJournal } from "./monitorStore.js";
+import { fetchAccount } from "../data/fetchAccount.js";
 
 export type MonitorHttpOptions = {
   storeRoot?: string;
   hub?: MonitorSessionHub;
 };
 
-let sharedHub: MonitorSessionHub | undefined;
+const HUB_KEY = "__klineAnalyzeMonitorHub";
 
-function liveHub(storeRoot?: string): MonitorSessionHub {
-  if (!sharedHub) sharedHub = createLiveMonitorHub(storeRoot);
-  return sharedHub;
+type HubGlobal = typeof globalThis & {
+  [HUB_KEY]?: MonitorSessionHub;
+};
+
+let sharedHub: MonitorSessionHub | undefined;
+let hubReady: Promise<MonitorSessionHub> | undefined;
+
+async function liveHub(storeRoot?: string): Promise<MonitorSessionHub> {
+  if (sharedHub) return sharedHub;
+  if (!hubReady) hubReady = openSharedHub(storeRoot);
+  return hubReady;
+}
+
+async function openSharedHub(storeRoot?: string): Promise<MonitorSessionHub> {
+  const slot = globalThis as HubGlobal;
+  const previous = slot[HUB_KEY];
+  if (previous) {
+    await previous.close();
+    slot[HUB_KEY] = undefined;
+  }
+  const hub = createLiveMonitorHub(storeRoot);
+  slot[HUB_KEY] = hub;
+  sharedHub = hub;
+  return hub;
 }
 
 function httpOptions(storeRootOrOptions?: string | MonitorHttpOptions): MonitorHttpOptions {
@@ -42,19 +64,22 @@ export async function handleMonitorHttp(
   const options = httpOptions(storeRootOrOptions);
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const sessionPath =
+    url.pathname === "/api/monitor/account" ||
     url.pathname === "/api/monitor/stream" ||
     url.pathname === "/api/monitor/sessions" ||
     url.pathname.startsWith("/api/monitor/sessions/") ||
     url.pathname === "/api/monitor/session" ||
-    url.pathname === "/api/monitor/session/delete";
+    url.pathname === "/api/monitor/session/delete" ||
+    url.pathname === "/api/monitor/session/resume";
   if (sessionPath) {
-    const hub = options.hub ?? liveHub(options.storeRoot);
+    if (url.pathname === "/api/monitor/account") return handleAccount(req, res);
+    const hub = options.hub ?? (await liveHub(options.storeRoot));
     if (url.pathname === "/api/monitor/stream") return streamMonitor(req, res, hub);
     if (url.pathname.startsWith("/api/monitor/sessions/") && req.method === "DELETE") {
       return deleteMonitorSession(res, url.pathname, hub);
     }
     if (url.pathname === "/api/monitor/sessions" || url.pathname.startsWith("/api/monitor/sessions/")) {
-      return handleSessionRead(req, res, url.pathname, hub);
+      return await handleSessionRead(req, res, url.pathname, hub);
     }
     return handleSession(req, res, url, hub);
   }
@@ -89,6 +114,20 @@ export async function handleMonitorHttp(
     sendJson(res, status, { error: message });
     return true;
   }
+}
+
+async function handleAccount(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  if (req.method !== "GET") {
+    sendJson(res, 405, { error: "method not allowed" });
+    return true;
+  }
+  try {
+    sendJson(res, 200, await fetchAccount());
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    sendJson(res, 503, { error: message });
+  }
+  return true;
 }
 
 function streamMonitor(req: IncomingMessage, res: ServerResponse, hub: MonitorSessionHub): boolean {
@@ -134,12 +173,12 @@ async function deleteMonitorSession(
   return true;
 }
 
-function handleSessionRead(
+async function handleSessionRead(
   req: IncomingMessage,
   res: ServerResponse,
   pathname: string,
   hub: MonitorSessionHub,
-): boolean {
+): Promise<boolean> {
   if (req.method !== "GET") {
     sendJson(res, 405, { error: "method not allowed" });
     return true;
@@ -150,7 +189,7 @@ function handleSessionRead(
       return true;
     }
     const id = parseMonitorSessionId(decodeURIComponent(pathname.slice("/api/monitor/sessions/".length)));
-    const detail = hub.detail(id);
+    const detail = await hub.detail(id);
     if (!detail) {
       sendJson(res, 404, { error: "session was not found" });
       return true;
@@ -171,6 +210,18 @@ async function handleSession(
   hub: MonitorSessionHub,
 ): Promise<boolean> {
   try {
+    if (url.pathname === "/api/monitor/session/resume") {
+      if (req.method !== "POST") {
+        sendJson(res, 405, { error: "method not allowed" });
+        return true;
+      }
+      const body = parseJson(await readBody(req));
+      const id = parseMonitorSessionId(
+        body && typeof body === "object" && "id" in body ? (body as { id: unknown }).id : undefined,
+      );
+      sendJson(res, 200, await hub.resume(id));
+      return true;
+    }
     if (url.pathname === "/api/monitor/session/delete") {
       if (req.method !== "POST") {
         sendJson(res, 405, { error: "method not allowed" });

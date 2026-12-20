@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AnalyzeResult } from "../../src/types/analysis.js";
 import type { Bar } from "../../src/types/bars.js";
 import {
+  findArmedSecondEntriesFrom,
   findSecondEntriesFrom,
   resolveProtectiveImpulse,
 } from "../../src/utils/secondEntries.js";
@@ -143,6 +144,18 @@ describe("findSecondEntriesFrom", () => {
         entrySwingSpan: 0,
       }),
     ).toThrow(/entrySwingSpan/);
+  });
+
+  it("arms high2 on the signal bar before the break", () => {
+    const bars = [
+      bar(0, 8, 10, 7, 9),
+      bar(1, 9, 9, 8, 8.5),
+      bar(2, 8.5, 9.5, 8.2, 9.4),
+      bar(3, 9.4, 9.2, 8.4, 8.6),
+    ];
+    const armed = findArmedSecondEntriesFrom(bars, [major("bull_trend", 0, 3)], { entryCount: 2 });
+    expect(armed).toHaveLength(1);
+    expect(armed[0]).toMatchObject({ bull: true, priorIndex: 3, entryPrice: 9.2 });
   });
 
   it("emits one high2 when two pullbacks break before a new high", () => {

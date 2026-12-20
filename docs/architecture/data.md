@@ -76,7 +76,7 @@ External authority: MT5 service (`D:\code\services\mt5`). Contract digest: [`.cu
 
 ## 4. Solution strategy
 
-1. **Single HTTP client** — `fetchBars` / `fetchBarsWithMeta` encapsulate URL building, symbol encoding, env base URL, a 5s request timeout, and `Mt5ApiError`. Analyzers do not call this client.
+1. **Single HTTP client** — `fetchBars` / `fetchBarsWithMeta` encapsulate URL building, symbol encoding, env base URL, a 5s request timeout, and `Mt5ApiError`. Account and trade calls reuse the same base URL, timeout, and error type through `mt5Json`. Analyzers do not call this client.
 2. **Accept degraded service responses** — HTTP 200 with `meta.degraded` is valid data (service-side local fallback), not a client failure.
 3. **Persist after pull** — Today: CLI writes `BarsFixtureFile` under `testdata/bars/`. Target: product store with read-through (local hit → miss/refresh → MT5 → write-back).
 4. **Fail closed on transport/API errors** — Do not synthesize OHLC; let callers handle errors.
@@ -92,6 +92,9 @@ Endpoint and parameter detail: [specification § MT5 service calls](../specifica
 |----------------|------|----------------|
 | Bar types | [`src/types/bars.ts`](../../src/types/bars.ts) | `Bar`, `TimeFrame`, `FetchBarsParams`, `BarsMeta`, `BarsFixtureFile`, `timeframeSeconds` |
 | MT5 client | [`src/data/fetchBars.ts`](../../src/data/fetchBars.ts) | HTTP GET, errors, `barsFixtureFileName` |
+| MT5 JSON | [`src/data/mt5Json.ts`](../../src/data/mt5Json.ts) | Shared JSON request, FastAPI error envelopes |
+| MT5 account | [`src/data/fetchAccount.ts`](../../src/data/fetchAccount.ts) | Account snapshot, symbol volume limits, and last tick |
+| MT5 trade | [`src/data/fetchTrade.ts`](../../src/data/fetchTrade.ts) | Pending orders, positions, deals, flatten. Deal query bounds stay UTC; returned deal times are UTC |
 | Fixture readers | [`src/data/loadBarsFixture.ts`](../../src/data/loadBarsFixture.ts) | Load `Bar[]` or full fixture from disk |
 | Bar guards | [`src/data/barGuards.ts`](../../src/data/barGuards.ts) | Shared `isBar` |
 | Local store write | [`src/data/barsStore.ts`](../../src/data/barsStore.ts) | `barsStorePath`, `writeBarsFixture` replaces the file by rename |
@@ -220,7 +223,7 @@ sequenceDiagram
 
 | Concern | Approach |
 |---------|----------|
-| Time on the wire | UTC Unix seconds (`Bar.time`, `from` / `to`) |
+| Time on the wire | UTC Unix seconds (`Bar.time`, `from` / `to`). Deal times that still arrive as broker wall clock are shifted back with the tick offset before the monitor uses them |
 | Time in fixtures / LLM-facing fields | `TimeString` (ISO-8601 UTC), e.g. `pulledAt` |
 | Symbol path | `encodeURIComponent`; server resolves aliases (`XAUUSD` → `XAUUSD+`) |
 | Errors | `Mt5ApiError` with `code` / `status`; never fabricate OHLC |

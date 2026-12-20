@@ -116,6 +116,106 @@ export function findSecondEntriesFrom(
   return hits;
 }
 
+export type ArmedSecondEntry = {
+  bull: boolean;
+  priorIndex: number;
+  entryPrice: number;
+  stop: number;
+  p1Price: number;
+  p2Price: number;
+  p3Price: number;
+};
+
+/**
+ * Setups whose signal bar is the last closed bar and whose next break would
+ * be entry number `entryCount`. Used to hang a stop before that break.
+ */
+export function findArmedSecondEntriesFrom(
+  bars: readonly Bar[],
+  majors: readonly AnalyzeResult[],
+  options?: SecondEntryFromPartsOptions,
+): ArmedSecondEntry[] {
+  if (!Array.isArray(bars) || bars.length < 2) return [];
+  const entryCount = resolveEntryCount(options);
+  const entrySpan = resolveEntrySwingSpan(options);
+  const tick = resolveTick(options?.tickSize);
+  const legs = findSwingLegs(bars, entrySpan);
+  const armed: ArmedSecondEntry[] = [];
+  const last = bars.length - 1;
+
+  for (const item of majors) {
+    if (item.name !== "bull_trend" && item.name !== "bear_trend") continue;
+    const bull = item.name === "bull_trend";
+    const span = {
+      bull,
+      start: barIndexAt(bars, item.range.start, options?.functionId ?? "findArmedSecondEntriesFrom"),
+      end: barIndexAt(bars, item.range.end ?? item.range.start, options?.functionId ?? "findArmedSecondEntriesFrom"),
+    };
+    const pending = armedAtEnd(bars, legs, span, entryCount, tick, last);
+    if (pending) armed.push(pending);
+  }
+  return armed;
+}
+
+function armedAtEnd(
+  bars: readonly Bar[],
+  legs: readonly SwingLeg[],
+  span: MajorSpan,
+  entryCount: number,
+  tick: number,
+  last: number,
+): ArmedSecondEntry | undefined {
+  if (span.start < 0 || span.start >= last || span.end < last) return undefined;
+  const bull = span.bull;
+  let count = 0;
+  let inPullback = false;
+  let extreme = bull ? bars[span.start]!.high : bars[span.start]!.low;
+  let extremeIndex = span.start;
+  let snapExtreme = extreme;
+  let snapExtremeIndex = extremeIndex;
+
+  for (let index = span.start + 1; index <= last; index += 1) {
+    const prior = bars[index - 1]!;
+    const current = bars[index]!;
+    const triggered = inPullback && breaksPrior(bull, current, prior, tick);
+    if (triggered) {
+      count += 1;
+      inPullback = false;
+    }
+    if (makesNewExtreme(bull, current, extreme)) {
+      extreme = bull ? current.high : current.low;
+      extremeIndex = index;
+      count = 0;
+      inPullback = false;
+    } else if (!triggered) {
+      if (!inPullback) {
+        inPullback = true;
+        snapExtreme = extreme;
+        snapExtremeIndex = extremeIndex;
+      }
+    }
+  }
+
+  if (!inPullback || count !== entryCount - 1) return undefined;
+  const prior = bars[last]!;
+  const entryPrice = bull ? prior.high + tick : prior.low - tick;
+  const { impulse } = impulseToExtreme(bars, legs, bull, span.start, snapExtremeIndex, snapExtreme);
+  const protective = resolveProtectiveImpulse(bars, legs, impulse, bull, last);
+  const direction = bull ? "up" : "down";
+  const stop = stopBeyond(protective.p1Price, direction, tick > 0 ? tick : undefined);
+  const stopOk = bull ? stop < entryPrice : stop > entryPrice;
+  if (!stopOk) return undefined;
+  return {
+    bull,
+    priorIndex: last,
+    entryPrice,
+    stop,
+    p1Price: protective.p1Price,
+    p2Price: protective.p2Price,
+    p3Price: bull ? prior.low : prior.high,
+  };
+}
+
 type MajorSpan = {
   bull: boolean;
   start: number;

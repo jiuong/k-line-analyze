@@ -3,8 +3,10 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  acceptArmedPaper,
   applyMonitorScans,
   assertSessionName,
+  fillPaperTouches,
   createMonitorSession,
   formatSessionStart,
   parseMonitorSessionFile,
@@ -150,6 +152,29 @@ describe("journalToReports", () => {
     const reports = journalToReports(journal, last);
     expect(reports[0]?.trades[0]?.range.end).toBe(last);
     expect(journal.trades[0]?.trade.range.end).toBeUndefined();
+  });
+
+  it("omits unfilled pending orders and keeps filled trades", () => {
+    const pending = trade({ basis: "low1", outcome: "unfilled", signalTime: inside, direction: "down" });
+    const open = trade({ basis: "high1", outcome: "open", signalTime: inside });
+    const won = trade({
+      basis: "high2",
+      outcome: "win",
+      signalTime: early,
+      exit: { time: inside, price: 14 },
+    });
+    const journal = emptyMonitorJournal("BTCUSD", "M5");
+    journal.trades = [
+      { key: monitorTradeKey("measureSecondEntry", pending), functionId: "measureSecondEntry", trade: pending },
+      { key: monitorTradeKey("measureSecondEntry", open), functionId: "measureSecondEntry", trade: open },
+      { key: monitorTradeKey("measureSecondEntry", won), functionId: "measureSecondEntry", trade: won },
+    ];
+    const reports = journalToReports(journal);
+    expect(reports[0]?.trades.map((row) => [row.basis, row.outcome])).toEqual([
+      ["high1", "open"],
+      ["high2", "win"],
+    ]);
+    expect(journal.trades).toHaveLength(3);
   });
 });
 
@@ -499,6 +524,75 @@ describe("session risk", () => {
       ],
     });
     expect(again.events.filter((event) => event.kind === "entry" || event.kind === "exit")).toHaveLength(2);
+  });
+
+  it("fills a waiting paper trade at the planned entry when the forming bar reaches it", () => {
+    const session = sampleSession();
+    const armed = trade({ basis: "high1", outcome: "unfilled", signalTime: "2024-01-02T00:05:00Z" });
+    const waiting = acceptArmedPaper(
+      session,
+      [{ functionId: "measureSecondEntry", trade: armed }],
+      { time: Math.floor(Date.parse("2024-01-02T00:05:00Z") / 1000), open: 9.5, high: 9.6, low: 9.4, close: 9.5 },
+      "2024-01-02T00:00:00Z",
+    );
+    expect(waiting.trades[0]?.trade.outcome).toBe("unfilled");
+    const filled = fillPaperTouches(waiting, {
+      time: Math.floor(Date.parse("2024-01-02T00:05:00Z") / 1000),
+      open: 9.6,
+      high: 10.2,
+      low: 9.5,
+      close: 10.1,
+    });
+    expect(filled.trades[0]?.trade.outcome).toBe("open");
+    expect(filled.trades[0]?.trade.entry).toBe(10);
+  });
+
+  it("keeps one paper order when the same pullback rolls to the next bar", () => {
+    const session = sampleSession();
+    const first = acceptArmedPaper(
+      session,
+      [{ functionId: "measureSecondEntry", trade: trade({ basis: "high1", outcome: "unfilled", signalTime: "2024-01-02T00:05:00Z" }) }],
+      { time: Math.floor(Date.parse("2024-01-02T00:05:00Z") / 1000), open: 9.5, high: 9.6, low: 9.4, close: 9.5 },
+      "2024-01-02T00:00:00Z",
+    );
+    const rolled = acceptArmedPaper(
+      first,
+      [{
+        functionId: "measureSecondEntry",
+        trade: trade({ basis: "high1", outcome: "unfilled", signalTime: "2024-01-02T00:10:00Z", entry: 9.6, signalPrice: 9.6 }),
+      }],
+      { time: Math.floor(Date.parse("2024-01-02T00:10:00Z") / 1000), open: 9.4, high: 9.5, low: 9.3, close: 9.4 },
+      "2024-01-02T00:05:00Z",
+    );
+    expect(rolled.trades).toHaveLength(1);
+    expect(rolled.trades[0]?.trade).toMatchObject({
+      basis: "high1",
+      signalTime: "2024-01-02T00:10:00Z",
+      entry: 9.6,
+      outcome: "unfilled",
+    });
+    expect(rolled.trades[0]?.key).toBe("measureSecondEntry|high1|2024-01-02T00:10:00Z|up");
+  });
+
+  it("does not backfill a signal after price already passed the planned entry", () => {
+    const session = sampleSession();
+    const signalTime = "2024-01-02T00:00:00Z";
+    const late = trade({ basis: "high1", outcome: "open", signalTime, entry: 10, stop: 8, target: 14 });
+    const next = applyMonitorScans(session, {
+      currentFrom: session.detectFrom,
+      current: {
+        measureIds: ["measureSecondEntry"],
+        options: {},
+        reports: [report("measureSecondEntry", [late])],
+      },
+      frozen: [],
+      confirm: {
+        price: 12,
+        at: "2024-01-02T00:15:00Z",
+        bars: [{ time: Math.floor(Date.parse(signalTime) / 1000), open: 10, high: 12.4, low: 9.9, close: 12 }],
+      },
+    });
+    expect(next.trades).toEqual([]);
   });
 
   it("ignores a signal before the detection bar and keeps a vanished one", () => {

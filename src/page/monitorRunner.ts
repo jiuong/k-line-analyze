@@ -4,13 +4,16 @@ import {
   MONITOR_BAR_COUNT,
   MONITOR_POLL_MS,
   MonitorJournalError,
+  acceptArmedPaper,
   applyMonitorScans,
   assertMonitorName,
+  fillPaperTouches,
   assertSessionId,
   assertSessionName,
   createMonitorSession,
   deleteSessionTrade,
   pushMonitorEpoch,
+  monitorTradeKey,
   sessionEquity,
   sessionToJournal,
   type MonitorJournalFile,
@@ -38,6 +41,17 @@ import type { SetupReport } from "../utils/setupMeasure.js";
 import { toTimeString } from "../utils/time.js";
 import { isTakeProfitName } from "../utils/takeProfit.js";
 import type { SymbolSpec } from "./symbolSpec.js";
+import {
+  applyLiveJudgeScan,
+  defaultLiveBroker,
+  detectArmedSetups,
+  cancelLivePending,
+  flattenLiveTrade,
+  syncLiveSession,
+  type LiveBroker,
+  type LiveTicket,
+} from "./liveMonitor.js";
+import type { Mt5Account, Mt5SymbolTrade } from "../data/fetchAccount.js";
 
 export class MonitorSessionError extends Error {
   readonly status: number;
@@ -58,6 +72,7 @@ export type MonitorSessionRequest = {
   startingCapital: number;
   maxRiskRatio: number;
   maxMarginRatio: number;
+  live?: boolean;
 };
 
 export type MonitorSessionView = {
@@ -69,6 +84,7 @@ export type MonitorSessionView = {
   maxMarginRatio: number | null;
   detectFrom: string;
   equity: number;
+  live: boolean;
 };
 
 export type MonitorSnapshot = {
@@ -111,6 +127,9 @@ export type MonitorRunnerDeps = {
   writeSession: (session: MonitorSessionFile) => Promise<void>;
   /** When set, a symbol without a contract does not start. */
   loadSymbolSpec?: (symbol: string) => Promise<SymbolSpec | null>;
+  fetchAccount?: () => Promise<Mt5Account>;
+  fetchSymbolTrade?: (symbol: string) => Promise<Mt5SymbolTrade>;
+  liveBroker?: LiveBroker;
   now?: () => number;
   intervalMs?: number;
   createId?: () => string;
@@ -132,6 +151,8 @@ export class MonitorRunner {
   /** Conditions captured at start. Later form edits do not replace them. */
   private initialMeasureIds: string[] = [];
   private initialOptions: ReviewRunOptions = {};
+  private readonly liveTickets = new Map<string, LiveTicket>();
+  private lastArmed: Awaited<ReturnType<typeof detectArmedSetups>> = [];
 
   constructor(deps: MonitorRunnerDeps) {
     this.deps = deps;
@@ -174,16 +195,25 @@ export class MonitorRunner {
       startingCapital: request.startingCapital,
       maxRiskRatio: request.maxRiskRatio,
       maxMarginRatio: request.maxMarginRatio,
+      ...(request.live ? { live: true } : {}),
     };
     this.bars = [];
+    this.liveTickets.clear();
     this.touchPaths.clear();
     this.scanKey = undefined;
+    if (!(request.startingCapital > 0)) {
+      throw new MonitorSessionError(400, "startingCapital must be a finite number greater than 0");
+    }
     const now = this.now();
     const detectFrom = toTimeString(barOpenUnix(now, request.timeframe));
-    const spec = this.deps.loadSymbolSpec ? await this.deps.loadSymbolSpec(request.symbol) : null;
+    let spec = this.deps.loadSymbolSpec ? await this.deps.loadSymbolSpec(request.symbol) : null;
     if (this.generation !== generation) return;
     if (this.deps.loadSymbolSpec && !spec) {
       throw new MonitorSessionError(400, `symbol ${request.symbol} has no contract size`);
+    }
+    if (request.live && spec && this.deps.fetchSymbolTrade) {
+      const volume = await this.deps.fetchSymbolTrade(request.symbol);
+      spec = { ...spec, minLot: volume.volumeMin, lotStep: volume.volumeStep };
     }
     this.session = createMonitorSession({
       id: this.deps.createId ? this.deps.createId() : randomUUID(),
@@ -194,7 +224,16 @@ export class MonitorRunner {
       startingCapital: request.startingCapital,
       maxRiskRatio: request.maxRiskRatio,
       maxMarginRatio: request.maxMarginRatio,
-      ...(spec ? { contract: { contractSize: spec.contractSize, minLot: spec.minLot } } : {}),
+      ...(spec
+        ? {
+            contract: {
+              contractSize: spec.contractSize,
+              minLot: spec.minLot,
+              ...(spec.lotStep !== undefined ? { lotStep: spec.lotStep } : {}),
+            },
+          }
+        : {}),
+      ...(request.live ? { live: true } : {}),
       detectFrom,
       measureIds: request.measureIds,
       options: request.options,
@@ -215,6 +254,43 @@ export class MonitorRunner {
     this.status = "已停止";
     this.wake?.();
     this.publish();
+  }
+
+  async releaseLive(): Promise<void> {
+    if (!this.session?.live) return;
+    await cancelLivePending(this.broker());
+  }
+
+  async resume(session: MonitorSessionFile): Promise<void> {
+    this.generation += 1;
+    const generation = this.generation;
+    this.wake?.();
+    const epoch = session.epochs[session.epochs.length - 1];
+    this.initialMeasureIds = [...(epoch?.measureIds ?? [])];
+    this.initialOptions = cloneReviewOptions(epoch?.options ?? {});
+    this.request = {
+      name: session.name,
+      symbol: session.symbol,
+      timeframe: session.timeframe,
+      measureIds: [...this.initialMeasureIds],
+      options: cloneReviewOptions(this.initialOptions),
+      startingCapital: session.startingCapital,
+      maxRiskRatio: session.maxRiskRatio,
+      maxMarginRatio: session.maxMarginRatio ?? 0,
+      ...(session.live ? { live: true } : {}),
+    };
+    this.bars = [];
+    this.liveTickets.clear();
+    this.touchPaths.clear();
+    this.scanKey = undefined;
+    this.session = session;
+    if (this.generation !== generation) return;
+    this.running = true;
+    this.status = "读取K线…";
+    await this.persist();
+    if (this.generation !== generation) return;
+    this.publish();
+    void this.loop(generation);
   }
 
   /** Wait until the session file write that already started has finished. */
@@ -246,6 +322,9 @@ export class MonitorRunner {
   async deleteTrade(key: string): Promise<void> {
     if (!this.running || !this.session) {
       throw new MonitorSessionError(409, "monitor is not running");
+    }
+    if (this.session.live) {
+      await flattenLiveTrade(this.session, key, this.liveTickets, this.broker());
     }
     this.session = deleteSessionTrade(this.session, key);
     await this.persist();
@@ -319,6 +398,27 @@ export class MonitorRunner {
       const optionsKey = sessionOptionsKey(active.measureIds, active.options);
       const nextKey = closedScanKey(closed, optionsKey);
       if (!closedScanChanged(this.scanKey, nextKey)) {
+        const forming = this.bars[this.bars.length - 1];
+        const lastClosed = closed[closed.length - 1];
+        const liveForming = forming && lastClosed && forming.time > lastClosed.time ? forming : undefined;
+        if (this.session.live) {
+          this.session = await syncLiveSession({
+            session: this.session,
+            closed,
+            ...(liveForming ? { forming: liveForming } : {}),
+            armed: this.lastArmed,
+            tickets: this.liveTickets,
+            broker: this.broker(),
+            now,
+          });
+          await this.persist();
+        } else {
+          const filled = fillPaperTouches(this.session, liveForming);
+          if (filled !== this.session) {
+            this.session = filled;
+            await this.persist();
+          }
+        }
         this.status = statusLine(payload, this.bars.length);
         this.publish();
         return;
@@ -344,15 +444,9 @@ export class MonitorRunner {
       const frozen = await this.frozenReviews(closed, active, generation);
       if (frozen === undefined || this.generation !== generation || !this.session) return;
       const epoch = this.session.epochs[this.session.epochs.length - 1];
-      const nextSession = applyMonitorScans(this.session, {
-        currentFrom: epoch?.from ?? book.detectFrom,
-        current: {
-          measureIds: active.measureIds,
-          options: active.options,
-          reports,
-        },
-        frozen,
-      });
+      const nextSession = this.session.live
+        ? await this.scanLive(closed, active, reports, epoch?.from ?? book.detectFrom)
+        : await this.scanPaper(closed, active, reports, frozen, epoch?.from ?? book.detectFrom);
       const changed = sessionSignature(nextSession) !== sessionSignature(book);
       this.session = nextSession;
       if (changed) await this.persist();
@@ -404,6 +498,93 @@ export class MonitorRunner {
     return frozen;
   }
 
+  private broker(): LiveBroker {
+    return this.deps.liveBroker ?? defaultLiveBroker;
+  }
+
+  private async scanPaper(
+    closed: readonly Bar[],
+    active: MonitorSessionRequest,
+    reports: SetupReport[],
+    frozen: MonitorScanBatch[],
+    currentFrom: string,
+  ): Promise<MonitorSessionFile> {
+    const session = this.session;
+    if (!session) throw new MonitorSessionError(500, "session is missing");
+    const forming = this.bars[this.bars.length - 1];
+    const lastClosed = closed[closed.length - 1];
+    const liveForming = forming && lastClosed && forming.time > lastClosed.time ? forming : undefined;
+    const scanned = applyMonitorScans(session, {
+      currentFrom,
+      current: {
+        measureIds: active.measureIds,
+        options: active.options,
+        reports,
+      },
+      frozen,
+      confirm: confirmQuote(closed, forming),
+    });
+    const armed = await detectArmedSetups({
+      closed,
+      ...(liveForming ? { forming: liveForming } : {}),
+      timeframe: active.timeframe,
+      measureIds: active.measureIds,
+      options: active.options,
+      detectFrom: session.detectFrom,
+      currentFrom,
+      review: (bars, measureIds, options) => this.deps.review(bars, measureIds, options),
+    });
+    this.lastArmed = armed;
+    const accepted = acceptArmedPaper(
+      scanned,
+      armed,
+      liveForming,
+      lastClosed ? toTimeString(lastClosed.time) : session.detectFrom,
+    );
+    return fillPaperTouches(accepted, liveForming);
+  }
+
+  private async scanLive(
+    closed: readonly Bar[],
+    active: MonitorSessionRequest,
+    reports: SetupReport[],
+    currentFrom: string,
+  ): Promise<MonitorSessionFile> {
+    const session = this.session;
+    if (!session) throw new MonitorSessionError(500, "session is missing");
+    const seeding = session.seenSignals === undefined;
+    const judged = applyLiveJudgeScan(session, reports);
+    const forming = this.bars[this.bars.length - 1];
+    const lastClosed = closed[closed.length - 1];
+    const armed = await detectArmedSetups({
+      closed,
+      ...(forming && lastClosed && forming.time > lastClosed.time ? { forming } : {}),
+      timeframe: active.timeframe,
+      measureIds: active.measureIds,
+      options: active.options,
+      detectFrom: session.detectFrom,
+      currentFrom,
+      review: (bars, measureIds, options) => this.deps.review(bars, measureIds, options),
+    });
+    this.lastArmed = armed;
+    const synced = await syncLiveSession({
+      session: judged,
+      closed,
+      ...(forming && lastClosed && forming.time > lastClosed.time ? { forming } : {}),
+      armed,
+      ...(seeding ? {} : { reports }),
+      detectFrom: session.detectFrom,
+      currentFrom,
+      tickets: this.liveTickets,
+      broker: this.broker(),
+      now: this.now(),
+    });
+    const visible = reports.flatMap((report) =>
+      report.trades.map((trade) => monitorTradeKey(report.functionId, trade)),
+    );
+    return { ...synced, seenSignals: [...new Set([...(session.seenSignals ?? []), ...visible])] };
+  }
+
   private persist(): Promise<void> {
     const task = this.writeQueue.then(async () => {
       const current = this.session;
@@ -441,9 +622,10 @@ export function parseMonitorSession(body: unknown): MonitorSessionRequest {
     timeframe,
     measureIds,
     options: parseReviewOptions(measureIds, record),
-    startingCapital: parseCapital(record.startingCapital),
+    startingCapital: 0,
     maxRiskRatio: parseRiskPercent(record.maxRiskPercent, "maxRiskPercent"),
     maxMarginRatio: parseRiskPercent(record.maxMarginPercent, "maxMarginPercent"),
+    ...(record.live === true ? { live: true } : {}),
   };
 }
 
@@ -523,6 +705,7 @@ function sessionView(book: MonitorSessionFile): MonitorSessionView {
     maxMarginRatio: book.maxMarginRatio ?? null,
     detectFrom: book.detectFrom,
     equity: sessionEquity(book),
+    live: book.live === true,
   };
 }
 
@@ -531,18 +714,26 @@ function barOpenUnix(now: number, timeframe: TimeFrame): number {
   return Math.floor(now / span) * span;
 }
 
-function parseCapital(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || !(value > 0)) {
-    throw new MonitorSessionError(400, "startingCapital must be a finite number greater than 0");
-  }
-  return value;
-}
-
 function parseRiskPercent(value: unknown, field: string): number {
   if (typeof value !== "number" || !Number.isFinite(value) || !(value > 0) || value > 100) {
     throw new MonitorSessionError(400, `${field} must be greater than 0 and at most 100`);
   }
   return value / 100;
+}
+
+function confirmQuote(closed: readonly Bar[], forming: Bar | undefined): {
+  price: number;
+  bars: readonly Bar[];
+  at: string;
+} {
+  const last = closed[closed.length - 1];
+  const live = forming && last && forming.time > last.time ? forming : last;
+  const bars = live && forming && last && forming.time > last.time ? [...closed, forming] : closed;
+  return {
+    price: live?.close ?? 0,
+    bars,
+    at: last ? toTimeString(last.time) : "",
+  };
 }
 
 function statusLine(payload: MonitorBarBatch, count: number): string {

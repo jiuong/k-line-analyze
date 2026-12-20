@@ -10,6 +10,8 @@ export const LOT_MARGIN = 1000;
 export type SymbolContract = {
   contractSize: number;
   minLot: number;
+  /** Live sessions floor to the MT5 volume step. Paper uses `minLot`. */
+  lotStep?: number;
 };
 
 export type SymbolSpec = SymbolContract & {
@@ -67,25 +69,31 @@ export function lotsForRisk(input: {
   lotRoom?: number;
   /** Units this fill already holds. Defaults to 1. */
   openUnits?: number;
+  /** Paper stays at 50. Live sessions pass the account leverage. */
+  leverage?: number;
+  /** Floor step. Defaults to `contract.minLot`. */
+  lotStep?: number;
 }): { lots: number; quotePerPoint: number } | null {
   const { equity, maxRiskRatio, priceRisk, entry, contract } = input;
   const units = input.openUnits ?? 1;
+  const leverage = input.leverage ?? ACCOUNT_LEVERAGE;
+  const lotStep = input.lotStep ?? contract.minLot;
   if (!(equity > 0) || !(maxRiskRatio > 0) || !(priceRisk > 0) || !(entry > 0) || !(units > 0)) return null;
-  if (!(contract.contractSize > 0) || !(contract.minLot > 0)) return null;
+  if (!(contract.contractSize > 0) || !(contract.minLot > 0) || !(leverage > 0) || !(lotStep > 0)) return null;
   const usdBase = isUsdBasePair(input.symbol);
   const quotePerPoint = usdBase ? contract.contractSize / entry : contract.contractSize;
   if (!(quotePerPoint > 0)) return null;
   const riskLots = (equity * maxRiskRatio) / (priceRisk * quotePerPoint);
   let maxLots = usdBase
-    ? (equity * ACCOUNT_LEVERAGE) / contract.contractSize
-    : (equity * ACCOUNT_LEVERAGE) / (contract.contractSize * entry);
+    ? (equity * leverage) / contract.contractSize
+    : (equity * leverage) / (contract.contractSize * entry);
   if (input.lotRoom !== undefined) {
     const room = roundLots(input.lotRoom);
     if (!(room > 0)) return null;
     maxLots = Math.min(maxLots, room);
   }
   if (!(maxLots > 0)) return null;
-  const lots = floorToStep(roundLots(Math.min(riskLots, maxLots / units)), contract.minLot);
+  const lots = floorToStep(roundLots(Math.min(riskLots, maxLots / units)), lotStep);
   if (!(lots >= contract.minLot)) return null;
   return { lots, quotePerPoint };
 }
