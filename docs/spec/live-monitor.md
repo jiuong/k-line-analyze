@@ -1,10 +1,18 @@
 # live-monitor
 
-Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`, `monitor-epoch-start`, `monitor-session-delete`, `monitor-entry-fill`, `monitor-symbol-lots`, `monitor-session-initial`, `monitor-margin-cap`, `monitor-trade-lots-pnl`, `spec-mt5-live-monitor`, `mt5-trade-api`, `fetch-mt5-account`, `monitor-capital-from-account`, `monitor-live-gate`, `monitor-live-pending`, `monitor-live-sync`, `monitor-live-judges`, `monitor-live-flatten`, `ui-mt5-account`, `monitor-confirm-realtime-entry`, `monitor-touch-entry`, `monitor-reload-stop`, `monitor-idle-running`, `monitor-hl-one-pullback`, `switch-startrader-demo`, `chart-hide-unfilled`, `mt5-trade-clock`, `monitor-live-deal-refresh`, `monitor-live-keep-positions`, `monitor-live-resume`.
+Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-active-levels`, `monitor-journal`, `api-monitor-journal`, `ui-live-monitor`, `monitor-session-account`, `monitor-detect-from`, `monitor-judge-epoch`, `monitor-epoch-start`, `monitor-session-delete`, `monitor-entry-fill`, `monitor-symbol-lots`, `monitor-session-initial`, `monitor-margin-cap`, `monitor-trade-lots-pnl`, `spec-mt5-live-monitor`, `mt5-trade-api`, `fetch-mt5-account`, `monitor-capital-from-account`, `monitor-live-gate`, `monitor-live-pending`, `monitor-live-sync`, `monitor-live-judges`, `monitor-live-flatten`, `ui-mt5-account`, `monitor-confirm-realtime-entry`, `monitor-touch-entry`, `monitor-reload-stop`, `monitor-idle-running`, `monitor-hl-one-pullback`, `switch-startrader-demo`, `chart-hide-unfilled`, `mt5-trade-clock`, `monitor-live-deal-refresh`, `monitor-live-keep-positions`, `monitor-live-resume`, `monitor-filled-table`, `monitor-live-backfill`.
 
 页面：[`web/monitor.html`](../../web/monitor.html)。拉取和分析在开发服务进程里。可以同时跑多路命名会话。页面隐藏或关闭后，进行中的会话仍继续，直到点「停止」、开发服务退出，或开发服务热重载监控模块。退出或热重载后，先停掉上一轮轮询，再把这些会话标成已停止，下次不自动恢复。已停止的真实会话可以点「继续」，同一路再跑起来。已停止的会话不能被旧轮询写回进行中。数据库写着进行中、当前进程却没有这一路时，列表和明细显示已停止；对这一路点停止，也标成已停止。
 
 纸面会话不下单。信号 K 收盘且已经能算出计划入场价时待命，不等后续 K 线确认。价格到达计划入场价即按该价进场，不等这根 K 收盘。识别时价格已经越过计划入场价，不再追。Second entry 按 H/L 计数：连续未突破前一根趋势侧极值的 K 是同一段回调，同一段只保留一笔待命单。下一根仍未突破时，把这笔单改到新的信号 K 和入场价。窄通道里每根都突破前一根趋势侧极值时，序号不加，也不挂单。勾选「真实下单」的会话把挂单、改仓和平仓发到本机 MT5 终端当前登录的模拟账号。待命时挂停损单，到价由 MT5 成交。密码不进本仓库。终端须用主密码登录；只读密码不能下单。
+
+## 纸面与真实进场
+
+两边共用同一套信号：只在信号 K 收盘且计划入场价可算时待命；价格到达计划价才进场；识别时价格已越过入场价则放弃。同一段 H/L 回调只保留一笔待命；回调延续则改信号 K 和入场价。手数按权益 × 单笔风险 / 止损距离，再受持仓保证金上限约束。
+
+纸面不下单。轮询看到形成中 K 线触及计划价，按该价记账。挂单过期后仍留在会话 `trades` 里，供触及成交和对账，不进交易表和汇总。
+
+真实会话在信号 K 收盘后向 MT5 模拟账号挂 `buy_stop` / `sell_stop`，并带上 SL/TP。成交、离场、盈亏以 MT5 持仓和成交为准。入场 K 收盘仍未成交且回调结束则撤单。同时只允许一路真实会话。下单前若 MT5 已有同 `comment` 的挂单或持仓，不再发新单。撤单时撤掉该 `comment` 下全部挂单。回调改挂时把旧 `comment` 留在这一行上，旧单后来成交仍能对上日志。同一 `comment` 成交多笔时按 MT5 持仓各记一笔，key 为 `原key|#position_id`。本会话 magic 的成交若对不上现有行，按 `comment` 还原 trade key 并补行；已平仓写入 `win` / `loss` 和 `brokerPnl`。读取真实会话明细时做同样回填，已停止的会话也能补历史。
 
 ## 行为
 
@@ -30,7 +38,7 @@ Status: **implemented**. Tasks: `spec-live-monitor`, `trade-exit-field`, `chart-
 
 手数 = `权益 × 单笔风险比例 / (价格风险 × 每点价值)`，不超过保证金刚好用满权益的手数，也不超过剩余持仓手数，再按最小手数向下取整。小于最小手数则不新开。持仓手数上限 = `权益 × 保证金比例 / 1000`，1 标准手按 1000 保证金计。1000 本金、2% 时同时最多 0.02 手。只统计仍是 `open` 且已有标准手的单，占用 = `positionSize × remainingSize`。未成交和已平仓不占。同一轮里先更新旧单，再按信号时间开新单，后一笔看见已经占用的手数。没有 `maxMarginRatio` 的旧会话不套这个上限。成交时冻结 `positionSize`（每 1 个扫描单位的标准手）和 `quotePerPoint`。现金盈亏：纸面是单位盈亏 × 手数 × `quotePerPoint`；真实会话用 MT5 平仓盈亏。取整前打满入场止损的亏损等于当时权益乘以单笔风险比例；取整和两个上限会让实际亏损小于等于这一份。judge 加仓的 1 份仍是再加一份同样的手数，加仓可以让合计暂时超过上限，之后的新开仓按加仓后的占用计算。没有合约规格的品种不能开新会话。没有 `quotePerPoint` 的旧单仍是 `positionSize = 权益 × 比例 / 价格风险`，价格每走 1 盈亏这份数量。扫描内部仍是单位仓位 1。权益不大于 0，或价格风险不大于 0，则不新开。
 
-真实会话在信号 K 收盘后挂突破单：多为 `buy stop`，空为 `sell stop`，价为信号 Entry，并带初始 SL/TP。`magic` 标识本应用，`comment` 带会话 id 与 trade key。入场 K 收盘仍未成交、且同一段回调还在继续时，撤掉旧挂单，按新的信号 K 和入场价再挂同一笔。回调已经结束仍未成交，才撤单并记 `unfilled`。对冲账户允许同一品种多笔持仓。
+真实会话在信号 K 收盘后挂突破单：多为 `buy stop`，空为 `sell stop`，价为信号 Entry，并带初始 SL/TP。`magic` 标识本应用，`comment` 带会话 id 与 trade key。下单前若该 `comment` 已有挂单或持仓，不再发新单。入场 K 收盘仍未成交、且同一段回调还在继续时，撤掉该 `comment` 下全部旧挂单，按新的信号 K 和入场价再挂同一笔，并把旧 `comment` 留在这一行供成交对账。回调已经结束仍未成交，才撤单并记 `unfilled`。对冲账户允许同一品种多笔持仓。同一 `comment` 的多笔成交各记一行。
 
 成交后仍按收盘跑 judge。改止损/止盈、加仓、减仓和提前离场发到 MT5。加仓价等于当根收盘则市价加仓，否则挂单。
 
@@ -88,7 +96,7 @@ type MonitorJournalFile = {
 - 删除把 key 写入 `deleted` 并去掉该行。下次扫描不得复活。真实会话删除一笔时，同时撤销该笔挂单并平掉该笔持仓。
 - `GET /api/monitor/journal` 没有文件时返回空日志。坏 JSON 返回 500，不覆盖原文件。`PUT` 仍可写回校验后的日志。监控页的删除走 `POST /api/monitor/session/delete`，带会话 id。进行中的会话会记入 `deleted`，下次扫描不得复活。已停止的会话同样改数据库里的明细和汇总。`POST /api/monitor/session` 开始。改表单不再 `PATCH` 进行中的会话。`DELETE /api/monitor/session?id=` 停止这一路。
 
-表在 K 线下方，分成进行中（`open` / `unfilled`）和已完成（`win` / `loss`）。列：形态、basis、方向、judge、手数、入场、当前止损、当前止盈、离场、状态、盈亏、删除。手数是 `positionSize` 乘上 1 和加仓单位；没有标准手时是 `—`。盈亏是该笔现金盈亏，口径与总盈亏相同；未结束是 `—`。表上方写出会话名称、东八区开始时间和权益，以及全部记录的单数、已平仓交易的平均胜率、平均盈亏比（赢单平均 R / 输单平均 R 的绝对值）和总盈亏。汇总在写入时算好存进 `summaries`。没有已平仓交易时后三项比率是 `—`。有 `positionSize` 且有 `quotePerPoint` 时，总盈亏是单位盈亏乘手数再乘每点价值。只有 `positionSize` 的旧单仍是单位盈亏乘这份仓位。否则赢单用计划盈利，输单用 `-risk`。真实会话已平仓盈亏优先用 MT5 回报。
+表在 K 线下方，分成进行中（仅 `open` 持仓）和已完成（`win` / `loss`）。`unfilled` 挂单只留在会话日志里，不进表。列：形态、basis、方向、judge、手数、入场、当前止损、当前止盈、离场、状态、盈亏、删除。手数是 `positionSize` 乘上 1 和加仓单位；没有标准手时是 `—`。盈亏是该笔现金盈亏，口径与总盈亏相同；未结束是 `—`。表上方写出会话名称、东八区开始时间和权益，以及已进场单数（持仓 + 已平仓）、已平仓交易的平均胜率、平均盈亏比（赢单平均 R / 输单平均 R 的绝对值）和总盈亏。纸面和真实会话同一口径。汇总在写入时算好存进 `summaries`。没有已平仓交易时后三项比率是 `—`。有 `positionSize` 且有 `quotePerPoint` 时，总盈亏是单位盈亏乘手数再乘每点价值。只有 `positionSize` 的旧单仍是单位盈亏乘这份仓位。否则赢单用计划盈利，输单用 `-risk`。真实会话已平仓盈亏优先用 MT5 回报。
 
 ## 离场价
 

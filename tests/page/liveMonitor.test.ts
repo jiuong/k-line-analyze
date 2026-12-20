@@ -3,6 +3,7 @@ import { createMonitorSession } from "../../src/page/monitorJournal.js";
 import {
   applyLiveJudgeScan,
   detectArmedSetups,
+  refreshLiveJournal,
   syncLiveSession,
   type LiveBroker,
   type LiveTicket,
@@ -517,5 +518,167 @@ describe("liveMonitor", () => {
       now: 1_704_068_100,
     });
     expect(modify).toHaveBeenCalledWith(77, { sl: 9, tp: 14 });
+  });
+
+  it("backfills missing MT5 fills as separate rows", async () => {
+    const book = session();
+    const key = "measureSecondEntry|low1|2024-01-01T00:10:00Z|down";
+    const comment = tradeComment(book.id, key);
+    const next = await refreshLiveJournal(
+      book,
+      broker({
+        listDeals: async () => [
+          {
+            ticket: 1,
+            order: 21,
+            time: 1_704_067_800,
+            type: "sell",
+            entry: 0,
+            magic: MONITOR_MAGIC,
+            position_id: 77,
+            volume: 0.01,
+            price: 10,
+            profit: 0,
+            symbol: "XAUUSD",
+            comment,
+          },
+          {
+            ticket: 2,
+            order: 22,
+            time: 1_704_068_100,
+            type: "buy",
+            entry: 1,
+            magic: MONITOR_MAGIC,
+            position_id: 77,
+            volume: 0.01,
+            price: 9,
+            profit: 1,
+            symbol: "XAUUSD",
+            comment: "[tp 9]",
+          },
+          {
+            ticket: 3,
+            order: 23,
+            time: 1_704_067_800,
+            type: "sell",
+            entry: 0,
+            magic: MONITOR_MAGIC,
+            position_id: 78,
+            volume: 0.01,
+            price: 10,
+            profit: 0,
+            symbol: "XAUUSD",
+            comment,
+          },
+          {
+            ticket: 4,
+            order: 24,
+            time: 1_704_068_100,
+            type: "buy",
+            entry: 1,
+            magic: MONITOR_MAGIC,
+            position_id: 78,
+            volume: 0.01,
+            price: 9,
+            profit: 1,
+            symbol: "XAUUSD",
+            comment: "[tp 9]",
+          },
+        ],
+      }),
+      1_704_068_100,
+      new Map(),
+      { adoptLeftover: false },
+    );
+    expect(next.trades.map((row) => [row.key, row.trade.outcome, row.brokerPnl])).toEqual([
+      [`${key}|#77`, "win", 1],
+      [`${key}|#78`, "win", 1],
+    ]);
+  });
+
+  it("does not place a second stop when MT5 already has the same comment", async () => {
+    const book = session();
+    const entryTime = "2024-01-01T00:10:00Z";
+    const key = `measureSecondEntry|high2|${entryTime}|up`;
+    const placed: unknown[] = [];
+    await syncLiveSession({
+      session: book,
+      closed: [{ time: 1_704_067_500, open: 9, high: 9.8, low: 8.8, close: 9.2 }],
+      armed: [{ functionId: "measureSecondEntry", trade: trade(entryTime) }],
+      tickets: new Map(),
+      broker: broker({
+        listOrders: async () => [
+          {
+            ticket: 21,
+            type: "buy_stop",
+            magic: MONITOR_MAGIC,
+            volume: 0.1,
+            price_open: 10,
+            sl: 8,
+            tp: 14,
+            symbol: "XAUUSD",
+            comment: tradeComment(book.id, key),
+          },
+        ],
+        placeOrder: async (input) => {
+          placed.push(input);
+          return { retcode: 10009, deal: 0, order: 22, volume: input.volume, price: input.price ?? 0, comment: "" };
+        },
+      }),
+      now: 1_704_067_500,
+    });
+    expect(placed).toEqual([]);
+  });
+
+  it("cancels every pending order with the same comment", async () => {
+    const book = session();
+    const entryTime = "2024-01-01T00:10:00Z";
+    const key = `measureSecondEntry|high2|${entryTime}|up`;
+    book.trades.push({
+      key,
+      functionId: "measureSecondEntry",
+      positionSize: 0.1,
+      quotePerPoint: 100,
+      trade: trade(entryTime),
+    });
+    const cancelled: number[] = [];
+    await syncLiveSession({
+      session: book,
+      closed: [{ time: 1_704_067_800, open: 9.2, high: 9.4, low: 9, close: 9.1 }],
+      armed: [],
+      tickets: new Map([[key, { order: 21 }]]),
+      broker: broker({
+        listOrders: async () => [
+          {
+            ticket: 21,
+            type: "buy_stop",
+            magic: MONITOR_MAGIC,
+            volume: 0.1,
+            price_open: 10,
+            sl: 8,
+            tp: 14,
+            symbol: "XAUUSD",
+            comment: tradeComment(book.id, key),
+          },
+          {
+            ticket: 22,
+            type: "buy_stop",
+            magic: MONITOR_MAGIC,
+            volume: 0.1,
+            price_open: 10,
+            sl: 8,
+            tp: 14,
+            symbol: "XAUUSD",
+            comment: tradeComment(book.id, key),
+          },
+        ],
+        cancelOrder: async (ticket) => {
+          cancelled.push(ticket);
+          return { retcode: 10009, deal: 0, order: ticket, volume: 0, price: 0, comment: "" };
+        },
+      }),
+      now: 1_704_067_800,
+    });
+    expect(cancelled).toEqual([21, 22]);
   });
 });

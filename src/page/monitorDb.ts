@@ -80,6 +80,7 @@ type TradeRow = {
   broker_pnl: number | null;
   confirmed_at: string | null;
   entry_gate: string | null;
+  live_comments: string | null;
   trade: string;
 };
 
@@ -141,6 +142,7 @@ export class MonitorDb {
     ensureColumn(this.db, "trades", "broker_pnl", "REAL");
     ensureColumn(this.db, "trades", "confirmed_at", "TEXT");
     ensureColumn(this.db, "trades", "entry_gate", "TEXT");
+    ensureColumn(this.db, "trades", "live_comments", "TEXT");
   }
 
   close(): void {
@@ -226,8 +228,8 @@ export class MonitorDb {
       this.db.prepare("DELETE FROM trades WHERE session_id = ?").run(checked.id);
       const insert = this.db.prepare(
         `INSERT INTO trades (
-          session_id, key, function_id, judges, options, position_size, quote_per_point, broker_pnl, confirmed_at, entry_gate, trade
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          session_id, key, function_id, judges, options, position_size, quote_per_point, broker_pnl, confirmed_at, entry_gate, live_comments, trade
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const row of checked.trades) {
         insert.run(
@@ -241,6 +243,7 @@ export class MonitorDb {
           row.brokerPnl ?? null,
           row.confirmedAt ?? null,
           row.entryGate ?? null,
+          row.liveComments ? JSON.stringify(row.liveComments) : null,
           JSON.stringify(row.trade),
         );
       }
@@ -292,7 +295,7 @@ export class MonitorDb {
     const row = this.sessionRow(id);
     if (!row) return null;
     const trades = this.db.prepare(
-      `SELECT key, function_id, judges, options, position_size, quote_per_point, broker_pnl, confirmed_at, entry_gate, trade
+      `SELECT key, function_id, judges, options, position_size, quote_per_point, broker_pnl, confirmed_at, entry_gate, live_comments, trade
        FROM trades WHERE session_id = ? ORDER BY key`,
     ).all(id) as unknown as TradeRow[];
     const session = sessionFromParts(row, trades);
@@ -315,7 +318,7 @@ export class MonitorDb {
     const row = this.sessionRow(id);
     if (!row) return null;
     const trades = this.db.prepare(
-      `SELECT key, function_id, judges, options, position_size, quote_per_point, broker_pnl, confirmed_at, entry_gate, trade
+      `SELECT key, function_id, judges, options, position_size, quote_per_point, broker_pnl, confirmed_at, entry_gate, live_comments, trade
        FROM trades WHERE session_id = ? ORDER BY key`,
     ).all(id) as unknown as TradeRow[];
     return {
@@ -437,6 +440,7 @@ function sessionFromParts(row: SessionRow, trades: readonly TradeRow[]): Monitor
       ...(item.entry_gate === "wait" || item.entry_gate === "market" || item.entry_gate === "missed"
         ? { entryGate: item.entry_gate }
         : {}),
+      ...(item.live_comments ? { liveComments: JSON.parse(item.live_comments) as unknown } : {}),
       trade: JSON.parse(item.trade) as unknown,
     })),
   });

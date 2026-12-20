@@ -202,6 +202,20 @@ describe("monitorRows", () => {
     ]);
   });
 
+  it("hides unfilled pending orders from the table", () => {
+    const journal = emptyMonitorJournal("XAUUSD", "M5");
+    const pending = trade({ basis: "low1", outcome: "unfilled", signalTime: inside, direction: "down" });
+    const open = trade({ basis: "high1", outcome: "open", signalTime: inside });
+    journal.trades = [
+      { key: monitorTradeKey("measureSecondEntry", pending), functionId: "measureSecondEntry", trade: pending },
+      { key: monitorTradeKey("measureSecondEntry", open), functionId: "measureSecondEntry", trade: open },
+    ];
+    const rows = monitorRows(journal);
+    expect(rows.open.map((row) => row.status)).toEqual(["持仓"]);
+    expect(rows.done).toEqual([]);
+    expect(journal.trades).toHaveLength(2);
+  });
+
   it("shows standard lots, including an add, and the cash pnl", () => {
     const journal = emptyMonitorJournal("XAUUSD", "M5");
     const lost = trade({
@@ -227,12 +241,13 @@ describe("monitorRows", () => {
 });
 
 describe("monitorSummary", () => {
-  it("counts every row and totals only closed trades", () => {
+  it("counts filled rows and totals only closed trades", () => {
     const journal = emptyMonitorJournal("XAUUSD", "M5");
     journal.trades = [
       record(trade({ basis: "high1", outcome: "win", signalTime: inside, reward: 4, rewardRisk: 2 })),
       record(trade({ basis: "high2", outcome: "loss", signalTime: early, risk: 2 })),
       record(trade({ basis: "high3", outcome: "open", signalTime: "2024-01-03T00:00:00Z" })),
+      record(trade({ basis: "low1", outcome: "unfilled", signalTime: "2024-01-03T00:05:00Z", direction: "down" })),
     ];
     expect(monitorSummary(journal)).toEqual({
       count: 3,

@@ -384,11 +384,13 @@ No Linear parent for the original page. Later server work is [JIU-333](https://l
 | monitor-idle-running | Treat a running database row with no runner as stopped | done | [JIU-362](https://linear.app/jiuong/issue/JIU-362). List, detail, and stop follow the current process |
 | monitor-hl-one-pullback | Keep one pending H/L order per pullback | done | [JIU-363](https://linear.app/jiuong/issue/JIU-363). Same pullback updates the signal bar and entry. Paper and live |
 | switch-startrader-demo | Point live orders at the STARTRADER demo login | done | [JIU-364](https://linear.app/jiuong/issue/JIU-364). Gate uses login `1610136011` and server `STARTRADERFinancial-Demo`. Password stays in the terminal |
-| chart-hide-unfilled | Hide unfilled pending orders on the monitor chart | done | [JIU-365](https://linear.app/jiuong/issue/JIU-365). Chart draws `open` / `win` / `loss` only. The table still lists pending orders |
+| chart-hide-unfilled | Hide unfilled pending orders on the monitor chart | done | [JIU-365](https://linear.app/jiuong/issue/JIU-365). Chart draws `open` / `win` / `loss` only |
 | mt5-trade-clock | Read MT5 deal times as UTC | done | [JIU-366](https://linear.app/jiuong/issue/JIU-366). `listDeals` widens `to` by the tick offset and subtracts that offset from deal `time`. Chart and table stay Beijing time |
 | monitor-live-deal-refresh | Refresh live closes from MT5 deals | done | [JIU-367](https://linear.app/jiuong/issue/JIU-367). Missing exit deals leave the row open. Closed live rows without `exit` are rewritten when deals arrive |
 | monitor-live-keep-positions | Leave live positions open when a session stops | done | [JIU-368](https://linear.app/jiuong/issue/JIU-368). Stop, delete, exit, and startup cancel pending magic orders and keep position SL/TP |
 | monitor-live-resume | Resume a stopped live session and adopt leftover positions | done | [JIU-369](https://linear.app/jiuong/issue/JIU-369). Continue refreshes MT5 state. A new live session adopts leftover magic positions |
+| monitor-filled-table | Show only filled and closed trades in the monitor table | done | [JIU-370](https://linear.app/jiuong/issue/JIU-370). Table and summary count `open` / `win` / `loss`. Pending `unfilled` rows stay in the journal |
+| monitor-live-backfill | Backfill live journal rows from MT5 deals | done | [JIU-371](https://linear.app/jiuong/issue/JIU-371). Missing magic fills become journal rows. Same comment is not placed twice. Cancel removes every matching pending order |
 
 Order: `spec-live-monitor` → `trade-exit-field` → `chart-active-levels` → `monitor-journal` → `api-monitor-journal` → `ui-live-monitor`.
 

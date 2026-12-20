@@ -49,6 +49,8 @@ export type MonitorTradeRecord = {
   confirmedAt?: string;
   /** `wait` until the planned entry is reached. `market` filled at the confirmation price. `missed` will not fill. */
   entryGate?: "wait" | "market" | "missed";
+  /** Earlier MT5 comments kept after a pullback rewrite. Absent on older rows. */
+  liveComments?: string[];
 };
 
 export type MonitorEpoch = {
@@ -272,13 +274,13 @@ export type MonitorSummary = {
   totalPnl: number | null;
 };
 
-/** Counts every journal row. Win rate, payoff, and total use closed trades only. */
+/** Counts filled rows (`open` / `win` / `loss`). Win rate, payoff, and total use closed trades only. */
 export function monitorSummary(journal: MonitorJournalFile): MonitorSummary {
-  const trades = journal.trades.map((row) => row.trade);
-  const stats = scoreTradeStats(trades);
+  const filled = journal.trades.filter((row) => row.trade.outcome !== "unfilled");
+  const stats = scoreTradeStats(filled.map((row) => row.trade));
   let total = 0;
   let closed = false;
-  for (const row of journal.trades) {
+  for (const row of filled) {
     const pnl = monitorCashPnl(row);
     if (pnl === null) continue;
     total += pnl;
@@ -299,6 +301,7 @@ export function monitorRows(journal: MonitorJournalFile): {
   const open: MonitorRow[] = [];
   const done: MonitorRow[] = [];
   for (const row of journal.trades) {
+    if (row.trade.outcome === "unfilled") continue;
     const view = toRow(row);
     if (view.section === "open") open.push(view);
     else done.push(view);
@@ -1198,6 +1201,7 @@ function copyRecord(row: MonitorTradeRecord): MonitorTradeRecord {
     ...(row.brokerPnl !== undefined ? { brokerPnl: row.brokerPnl } : {}),
     ...(row.confirmedAt !== undefined ? { confirmedAt: row.confirmedAt } : {}),
     ...(row.entryGate !== undefined ? { entryGate: row.entryGate } : {}),
+    ...(row.liveComments !== undefined ? { liveComments: [...row.liveComments] } : {}),
   };
 }
 
@@ -1319,6 +1323,13 @@ function parseSessionTrade(value: unknown): MonitorTradeRecord {
   if (row.entryGate === "wait" || row.entryGate === "market" || row.entryGate === "missed") {
     record.entryGate = row.entryGate;
   }
+  if (Array.isArray((value as { liveComments?: unknown }).liveComments)) {
+    record.liveComments = (value as { liveComments: unknown[] }).liveComments.filter(
+      (item): item is string => typeof item === "string" && item !== "",
+    );
+  }
+  const storedKey = (value as { key?: unknown }).key;
+  if (typeof storedKey === "string" && storedKey !== "") record.key = storedKey;
   return record;
 }
 
